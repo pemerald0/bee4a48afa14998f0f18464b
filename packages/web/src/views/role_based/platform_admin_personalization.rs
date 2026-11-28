@@ -47,7 +47,7 @@ fn stage_label(stage: &str, locale: Locale) -> String {
         "ready" | "succeeded" => "platform_admin.personalization.stage.ready",
         "failed" => "platform_admin.personalization.stage.failed",
         "cancelled" => "platform_admin.personalization.stage.cancelled",
-        _ => "platform_admin.personalization.stage.queued",
+        _ => "platform_admin.personalization.gateway_unknown",
     };
     t(key, locale)
 }
@@ -1240,5 +1240,24 @@ mod regeneration_confirmation_tests {
             ),
             "refresh must preserve the selected owner"
         );
+    }
+}
+
+#[cfg(test)]
+mod stage_label_tests {
+    use super::*;
+
+    #[test]
+    fn unknown_stage_is_not_reported_as_queued() {
+        for locale in [Locale::En, Locale::Fa] {
+            assert_eq!(
+                stage_label("unrecognized_stage", locale),
+                t("platform_admin.personalization.gateway_unknown", locale)
+            );
+            assert_ne!(
+                stage_label("unrecognized_stage", locale),
+                stage_label("queued", locale)
+            );
+        }
     }
 }

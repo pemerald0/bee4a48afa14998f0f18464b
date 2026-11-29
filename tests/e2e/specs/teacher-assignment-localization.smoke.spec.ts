@@ -275,6 +275,25 @@ test('admin retry and offline worker completion clear teacher current failure @s
     }).click();
     expect((await retryResponse).ok()).toBeTruthy();
     expect(fixtureSql(`SELECT status FROM assignment_personalization_jobs WHERE id='${job}'`)).toBe('queued');
+    await expect(card).toContainText('Status: Queued');
+    const adminChecked = page.getByTestId('admin-overview-last-checked').locator('bdi');
+    const checkedBefore = await adminChecked.getAttribute('data-checked-at');
+    expect(checkedBefore).not.toBeNull();
+    // Observe a real persisted worker milestone with the admin page mounted.
+    // The fixture is isolated and unavailable to the actual provider worker.
+    const syntheticLease = randomUUID();
+    fixtureSql(`UPDATE assignment_personalization_jobs
+      SET status='running', processing_stage='retrieving_context', attempt_count=1,
+          started_at=NOW(), heartbeat_at=NOW(), lease_owner='${syntheticLease}'
+      WHERE id='${job}'`);
+    await expect(card).toContainText('Status: Running', {timeout:15_000});
+    await expect.poll(async () => await adminChecked.getAttribute('data-checked-at'))
+      .not.toBe(checkedBefore);
+    fixtureSql(`UPDATE assignment_personalization_jobs
+      SET status='queued', processing_stage='queued', attempt_count=0,
+          started_at=NULL, heartbeat_at=NULL, lease_owner=NULL
+      WHERE id='${job}'`);
+    await expect(card).toContainText('Status: Queued', {timeout:15_000});
 
     await establishSession(page, 'en', teacherB);
     await page.goto('/dashboard/assignments');

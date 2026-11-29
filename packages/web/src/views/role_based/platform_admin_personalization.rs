@@ -1,4 +1,4 @@
-use crate::i18n::{platform_admin_translation, use_locale, Locale};
+use crate::i18n::{format_product_datetime_text, platform_admin_translation, use_locale, Locale};
 use crate::views::role_based::components::DashboardSection;
 use api::server_functions::admin_personalization_functions::{
     get_admin_personalization_overview, get_admin_personalization_recovery_preview,
@@ -8,7 +8,7 @@ use api::server_functions::admin_personalization_functions::{
     retry_admin_personalization_job, set_admin_school_personalization_policy,
     set_admin_teacher_personalization_policy, AdminPersonalizationJobDto,
     AdminPersonalizationMethodDto, AdminPersonalizationRecoveryPreviewRequest,
-    AdminPersonalizationScopeSummaryDto,
+    AdminPersonalizationOverviewDto, AdminPersonalizationScopeSummaryDto,
     AdminSchoolPersonalizationPolicyDto, AdminTeacherPersonalizationPolicyDto,
     RetryAdminPersonalizationScopeRequest, SetAdminSchoolPersonalizationPolicyRequest,
     SetAdminTeacherPersonalizationPolicyRequest,
@@ -258,6 +258,7 @@ fn RecoveryPanel(
     schools: Vec<AdminSchoolPersonalizationPolicyDto>,
     summaries: Vec<AdminPersonalizationScopeSummaryDto>,
     jobs: Vec<AdminPersonalizationJobDto>,
+    stale: bool,
 ) -> Element {
     let locale = use_locale().current();
     let busy = use_context::<Signal<bool>>();
@@ -478,7 +479,9 @@ fn RecoveryPanel(
                     }
                 }
             }
-            if let Some(target) = target {
+            if stale {
+                p { class: "text-sm", {t("platform_admin.personalization.overview_stale", locale)} }
+            } else if let Some(target) = target {
                 RecoveryActions { target }
             } else if !mode().is_empty() {
                 p { class: "text-sm", {t("platform_admin.personalization.recovery_choose", locale)} }
@@ -710,6 +713,29 @@ fn regeneration_confirmation_key(
     format!("{school_id:?}:{teacher_user_id:?}:{assignment_id:?}:{job_id:?}:{confirmation_owner:?}")
 }
 
+fn overview_has_active_jobs(data: &AdminPersonalizationOverviewDto) -> bool {
+    data.summaries
+        .iter()
+        .find(|summary| {
+            summary.school_id.is_none()
+                && summary.teacher_user_id.is_none()
+                && summary.assignment_id.is_none()
+        })
+        .is_some_and(|summary| summary.queued > 0 || summary.running > 0)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn admin_document_visible() -> bool {
+    web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| {
+            js_sys::Reflect::get(document.as_ref(), &"hidden".into())
+                .ok()
+                .and_then(|hidden| hidden.as_bool())
+        })
+        .is_some_and(|hidden| !hidden)
+}
+
 #[component]
 pub fn PlatformPersonalizationSection() -> Element {
     let locale = use_locale().current();
@@ -730,8 +756,128 @@ pub fn PlatformPersonalizationSection() -> Element {
     // at its initial empty result when a school is selected after first render.
     let mut teacher_refresh_generation = use_signal(|| 0_u64);
     let mut last_saved_policy = use_signal(|| None::<(String, String, i32)>);
-    let mut overview =
-        use_resource(move || async move { get_admin_personalization_overview().await });
+    // Preserve the last successful snapshot through refreshes. All refresh
+    // triggers coalesce here; a read is never restarted while one is in flight.
+    let mut last_overview = use_signal(|| None::<(AdminPersonalizationOverviewDto, String)>);
+    let mut overview_loading = use_signal(|| true);
+    let mut overview_error = use_signal(|| false);
+    let mut refresh_requested = use_signal(|| false);
+    let mut poll_epoch = use_signal(|| 0_u64);
+    let mut overview = use_resource(move || async move {
+        match get_admin_personalization_overview().await {
+            Ok(data) => {
+                last_overview.set(Some((data, chrono::Utc::now().to_rfc3339())));
+                overview_error.set(false);
+            }
+            Err(_) => {
+                overview_error.set(true);
+                active_confirmation.set(None);
+            }
+        }
+        overview_loading.set(false);
+    });
+    use_effect(move || {
+        if refresh_requested() && !overview_loading() {
+            refresh_requested.set(false);
+            overview_loading.set(true);
+            overview.restart();
+        }
+    });
+
+    #[cfg(target_arch = "wasm32")]
+    {
+        use gloo_timers::future::TimeoutFuture;
+        let mut polling = use_signal(|| false);
+        let mut started_epoch = use_signal(|| None::<u64>);
+        use_effect(move || {
+            let active = last_overview
+                .read()
+                .as_ref()
+                .is_some_and(|(data, _)| overview_has_active_jobs(data));
+            if !active {
+                if started_epoch().is_some() {
+                    started_epoch.set(None);
+                }
+                return;
+            }
+            let epoch = poll_epoch();
+            if polling() || started_epoch() == Some(epoch) {
+                return;
+            }
+            started_epoch.set(Some(epoch));
+            polling.set(true);
+            spawn(async move {
+                // Bounded observation window, with slower reads as work
+                // continues. A manual/focus refresh starts a new window.
+                for delay in [
+                    1_000_u32, 2_000, 4_000, 5_000, 5_000, 5_000, 5_000, 5_000, 10_000,
+                    10_000, 10_000, 10_000, 10_000, 10_000, 10_000, 10_000, 10_000,
+                ] {
+                    TimeoutFuture::new(delay).await;
+                    let active = last_overview
+                        .read()
+                        .as_ref()
+                        .is_some_and(|(data, _)| overview_has_active_jobs(data));
+                    if !active {
+                        break;
+                    }
+                    // Do not replace a pending confirmation or overlap a read.
+                    // Errors retain the last checked timestamp and back off.
+                    if admin_document_visible()
+                        && !overview_loading()
+                        && !recovery_pending()
+                        && active_confirmation().is_none()
+                    {
+                        refresh_requested.set(true);
+                    }
+                }
+                polling.set(false);
+            });
+        });
+
+        use wasm_bindgen::{closure::Closure, JsCast};
+        let listeners = use_hook(move || {
+            let window = web_sys::window()?;
+            let document = window.document()?;
+            let listener = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
+                if admin_document_visible() {
+                    refresh_requested.set(true);
+                    poll_epoch.set(poll_epoch().saturating_add(1));
+                }
+            });
+            window
+                .add_event_listener_with_callback("focus", listener.as_ref().unchecked_ref())
+                .ok()?;
+            if document
+                .add_event_listener_with_callback(
+                    "visibilitychange",
+                    listener.as_ref().unchecked_ref(),
+                )
+                .is_err()
+            {
+                let _ = window.remove_event_listener_with_callback(
+                    "focus",
+                    listener.as_ref().unchecked_ref(),
+                );
+                return None;
+            }
+            Some(std::rc::Rc::new((window, document, listener)))
+        });
+        use_drop(move || {
+            if let Some(listeners) = listeners {
+                let (window, document, callback) = listeners.as_ref();
+                let _ = window.remove_event_listener_with_callback(
+                    "focus",
+                    callback.as_ref().unchecked_ref(),
+                );
+                let _ = document.remove_event_listener_with_callback(
+                    "visibilitychange",
+                    callback.as_ref().unchecked_ref(),
+                );
+            }
+        });
+    }
+
     use_effect(move || {
         let Some(request) = recovery_request() else {
             return;
@@ -765,7 +911,8 @@ pub fn PlatformPersonalizationSection() -> Element {
             }));
             // Even an ambiguous transport failure is reconciled by a fresh
             // authorized read. Never automatically repeat a mutation.
-            overview.restart();
+            refresh_requested.set(true);
+            poll_epoch.set(poll_epoch().saturating_add(1));
             recovery_pending.set(false);
         });
     });
@@ -786,12 +933,22 @@ pub fn PlatformPersonalizationSection() -> Element {
             description: Some(t("platform_admin.personalization.description", locale)),
             children: rsx! {
                 div { class: "et-admin-personalization space-y-6",
-                    div { class: "flex justify-end",
+                    div { class: "flex flex-wrap items-center justify-between gap-3",
+                        if let Some((_, checked_at)) = last_overview.read().as_ref() {
+                            p { class: "text-sm", "data-testid": "admin-overview-last-checked",
+                                {t("platform_admin.personalization.overview_last_checked", locale)}
+                                ": "
+                                bdi { "data-checked-at": "{checked_at}", {format_product_datetime_text(checked_at, locale)} }
+                            }
+                        }
                         button {
                             r#type: "button",
-                            class: "rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium dark:border-gray-700",
+                            class: "et-ui-button et-ui-button--secondary et-ui-button--lg",
+                            disabled: overview_loading(),
                             onclick: move |_| {
-                                overview.restart();
+                                active_confirmation.set(None);
+                                refresh_requested.set(true);
+                                poll_epoch.set(poll_epoch().saturating_add(1));
                                 if selected_school().is_some() {
                                     teacher_refresh_generation
                                         .set(teacher_refresh_generation().saturating_add(1));
@@ -819,24 +976,23 @@ pub fn PlatformPersonalizationSection() -> Element {
                         }
                     }
 
-                    match overview.read().as_ref() {
-                        None => rsx! {
-                            p { class: "text-gray-500", role: "status",
-                                {t("platform_admin.personalization.loading", locale)}
+                    if overview_error() {
+                        div { class: "rounded-lg bg-red-50 p-4 text-sm text-red-700 dark:bg-red-900/20 dark:text-red-200", role: "alert",
+                            p { {t("platform_admin.personalization.load_error", locale)} }
+                            if last_overview.read().is_some() {
+                                p { {t("platform_admin.personalization.overview_stale", locale)} }
                             }
-                        },
-                        Some(Err(_)) => rsx! {
-                            div { class: "rounded-lg bg-red-50 p-4 text-sm text-red-700 dark:bg-red-900/20 dark:text-red-200", role: "alert",
-                                p { {t("platform_admin.personalization.load_error", locale)} }
-                                button {
-                                    r#type: "button",
-                                    class: "mt-3 font-semibold underline",
-                                    onclick: move |_| overview.restart(),
-                                    {t("platform_admin.personalization.refresh", locale)}
+                        }
+                    }
+                    match last_overview.read().as_ref() {
+                        None => rsx! {
+                            if overview_loading() {
+                                p { class: "text-gray-500", role: "status",
+                                    {t("platform_admin.personalization.loading", locale)}
                                 }
                             }
                         },
-                        Some(Ok(data)) => rsx! {
+                        Some((data, _)) => rsx! {
                             CapabilityPanel { capability: data.capability.clone() }
 
                             section { class: "et-ui-card space-y-3 p-5",
@@ -845,8 +1001,10 @@ pub fn PlatformPersonalizationSection() -> Element {
                                         {t("platform_admin.personalization.queue_summary", locale)}
                                     }
                                 }
-                                QueueSummaryStrip {
-                                    summary: scope_summary(&data.summaries, None, None, None),
+                                div { "aria-live": "polite", "data-testid": "admin-current-queue",
+                                    QueueSummaryStrip {
+                                        summary: scope_summary(&data.summaries, None, None, None),
+                                    }
                                 }
                             }
 
@@ -877,7 +1035,9 @@ pub fn PlatformPersonalizationSection() -> Element {
                                                     saved.llm_profile_id,
                                                     saved.policy_version,
                                                 )));
-                                                overview.restart();
+                                                active_confirmation.set(None);
+                                                refresh_requested.set(true);
+                                                poll_epoch.set(poll_epoch().saturating_add(1));
                                                 if selected_school().is_some() {
                                                     teacher_refresh_generation
                                                         .set(teacher_refresh_generation().saturating_add(1));
@@ -934,7 +1094,9 @@ pub fn PlatformPersonalizationSection() -> Element {
                                                         on_saved: move |_| {
                                                             teacher_refresh_generation
                                                                 .set(teacher_refresh_generation().saturating_add(1));
-                                                            overview.restart();
+                                                            active_confirmation.set(None);
+                                                            refresh_requested.set(true);
+                                                            poll_epoch.set(poll_epoch().saturating_add(1));
                                                         },
                                                     }
                                                 }
@@ -952,6 +1114,7 @@ pub fn PlatformPersonalizationSection() -> Element {
                                     schools: data.schools.clone(),
                                     summaries: data.summaries.clone(),
                                     jobs: data.recent_jobs.clone(),
+                                    stale: overview_error(),
                                 }
                                 if data.recent_jobs.is_empty() {
                                     div { class: "et-ui-card p-6 text-sm text-gray-500",

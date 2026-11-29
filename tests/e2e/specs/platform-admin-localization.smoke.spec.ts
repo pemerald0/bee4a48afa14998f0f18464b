@@ -165,6 +165,14 @@ test.afterEach(() => {
   assertNoConsoleErrors();
 });
 
+async function openPersonalizationPolicies(page: Page): Promise<void> {
+  const policies = page.getByTestId('admin-personalization-policies');
+  await expect(policies).toBeVisible();
+  if ((await policies.getAttribute('open')) === null) {
+    await policies.locator(':scope > summary').click();
+  }
+}
+
 for (const scenario of [
   {
     locale: 'en' as const,
@@ -487,6 +495,7 @@ for (const scenario of [
     const recovery = page.getByTestId('admin-recovery-panel');
     await expect(recovery).toBeVisible();
     await expect(recovery.getByTestId('admin-recovery-actions')).toHaveCount(0);
+    await openPersonalizationPolicies(page);
     await expect(page.getByText(copy.schoolPolicy, { exact: true })).toBeVisible();
 
     const schoolCard = page.locator('article').filter({
@@ -504,7 +513,7 @@ for (const scenario of [
     await expect(page.getByRole('status')).toContainText(/v[0-9]+/);
     await expect(schoolCard.getByRole('button', { name: copy.retryFailedScope, exact: true })).toHaveCount(0);
     await recovery.getByTestId('admin-recovery-context').selectOption('scope');
-    await recovery.getByTestId('admin-recovery-school').selectOption(SCHOOL_A_ID);
+    await page.getByTestId('admin-recovery-school').selectOption(SCHOOL_A_ID);
     await expect(recovery.getByTestId('admin-recovery-target')).toContainText('E2E School A');
     await expect(recovery.getByTestId('admin-recovery-actions').getByRole('button')).toHaveCount(2);
     // Original-snapshot batch retry must not mutate on open or cancel.
@@ -551,7 +560,7 @@ for (const scenario of [
       await expect.poll(() => retryRequests.length).toBe(1);
       await expect(regenerate).toBeDisabled();
       await expect(recovery.getByRole('button', { name: copy.retryFailedScope, exact: true })).toBeDisabled();
-      await expect(recovery.getByTestId('admin-recovery-school')).toBeDisabled();
+      await expect(page.getByTestId('admin-recovery-school')).toBeDisabled();
       await expect(originalConfirmation.getByRole('button', { name: copy.cancel, exact: true })).toBeDisabled();
     } finally {
       releaseRetry();
@@ -586,6 +595,10 @@ for (const scenario of [
     });
     await expect(failedJob).toBeVisible();
     await expect(failedJob).toContainText(copy.failed);
+    const detailsToggle = failedJob.getByTestId('admin-job-details-toggle');
+    await detailsToggle.focus();
+    await detailsToggle.press('Enter');
+    await expect(detailsToggle).toHaveAttribute('aria-expanded', 'true');
     await expect(failedJob).toContainText(copy.queuedAt);
     await expect(failedJob).toContainText(copy.failure);
     const diagnostics = failedJob.locator('details').filter({ has: page.locator('summary').filter({ hasText: /Technical diagnostic details|جزئیات فنی خطا/ }) });
@@ -602,6 +615,9 @@ for (const scenario of [
     const runningOption = jobSelect.locator('option').filter({ hasText: 'E2E Personalization Running' });
     await jobSelect.selectOption(await runningOption.getAttribute('value') ?? '');
     await expect(recovery.getByTestId('admin-recovery-actions')).toHaveCount(0);
+    await page.getByTestId('admin-job-status-filter').selectOption('running');
+    await expect(failedJob).toHaveCount(0);
+    await page.getByTestId('admin-job-status-filter').selectOption('');
 
     const runningJob = page.locator('article').filter({
       has: page.getByText('E2E Personalization Running', { exact: true }),
@@ -695,11 +711,14 @@ for (const locale of ['en', 'fa'] as const) {
       `);
       await openAdminRoute(page, locale, '/dashboard/personalization');
       const card = page.locator('article').filter({ has: page.getByText('E2E Personalization Unavailable', { exact: true }) });
+      await card.getByTestId('admin-job-details-toggle').click();
       const history = card.locator('details').filter({ has: page.locator('summary').filter({ hasText: /Gateway failure history|تاریخچه خطاهای دروازه/ }) });
       await expect(history).toBeVisible();
       await history.locator('summary').click();
       const observed = history.getByTestId('gateway-failure-record').filter({ hasText: requestId });
       const unknown = history.getByTestId('gateway-failure-record').filter({ hasText: timeoutId });
+      await expect(observed.getByTestId('first-provider-attempt')).toBeVisible();
+      await expect(history.getByTestId('gateway-failure-record').first()).toContainText(requestId);
       await expect(observed).toContainText('model_mismatch');
       await expect(observed).toContainText(/Internal gateway HTTP status|وضعیت HTTP دروازه داخلی/);
       await expect(observed).toContainText(/Observed upstream HTTP status|وضعیت HTTP مشاهده‌شده ارائه‌دهنده/);
@@ -728,12 +747,14 @@ for (const locale of ['en', 'fa'] as const) {
       for (const profile of ['deepseek-v41-flash-v1', 'custom-v1:gpt-6-luna']) {
         runFixtureSql(`UPDATE assignment_personalization_school_policies SET llm_profile_id = '${profile}', policy_version = policy_version + 1 WHERE school_id = '${SCHOOL_A_ID}'`);
         await openAdminRoute(page, locale, '/dashboard/personalization');
+        await openPersonalizationPolicies(page);
         const card = page.locator('article').filter({ has: page.getByText('E2E School A', { exact: true }) });
         const profileSelect = card.locator('select').first();
         await expect(card.getByTestId('saved-school-profile')).toContainText(profile);
         await expect(profileSelect).toHaveValue(profile);
         await expect(profileSelect.locator('option:checked')).toHaveAttribute('value', profile);
         await page.reload();
+        await openPersonalizationPolicies(page);
         await expect(profileSelect).toHaveValue(profile);
         // Opening the view must not silently rewrite a saved custom profile.
         expect(runFixtureSql(`SELECT llm_profile_id FROM assignment_personalization_school_policies WHERE school_id = '${SCHOOL_A_ID}'`)).toBe(profile);
@@ -745,6 +766,7 @@ for (const locale of ['en', 'fa'] as const) {
       await expect(card.getByTestId('saved-school-profile')).toContainText('deepseek-chat-v1');
       await expect.poll(() => runFixtureSql(`SELECT llm_profile_id FROM assignment_personalization_school_policies WHERE school_id = '${SCHOOL_A_ID}'`)).toBe('deepseek-chat-v1');
       await page.reload();
+      await openPersonalizationPolicies(page);
       await expect(card.locator('select').first()).toHaveValue('deepseek-chat-v1');
     } finally {
       runFixtureSql(`UPDATE assignment_personalization_school_policies SET llm_profile_id = '${original}', policy_version = policy_version + 1 WHERE school_id = '${SCHOOL_A_ID}'`);
@@ -767,6 +789,7 @@ for (const locale of ['en', 'fa'] as const) {
               override_version = current_override.override_version + 1
       `);
       await openAdminRoute(page, locale, '/dashboard/personalization');
+      await openPersonalizationPolicies(page);
       const schoolCard = page.locator('article').filter({ has: page.getByText('E2E School A', { exact: true }) });
       const teacherCard = page.locator('article').filter({ has: page.getByText('E2E Teacher A', { exact: true }) });
       await schoolCard.getByRole('button', { name: manage, exact: true }).click();
@@ -776,6 +799,7 @@ for (const locale of ['en', 'fa'] as const) {
       await expect(profile).toHaveValue(savedProfile);
       await expect(teacherCard.getByTestId('effective-teacher-policy')).toContainText(savedProfile);
       await page.reload();
+      await openPersonalizationPolicies(page);
       await schoolCard.getByRole('button', { name: manage, exact: true }).click();
       await expect(profile).toHaveValue(savedProfile);
       expect(runFixtureSql(`SELECT llm_profile_id_override FROM ${table} WHERE teacher_id = '${teacherId}'`)).toBe(savedProfile);
@@ -787,6 +811,7 @@ for (const locale of ['en', 'fa'] as const) {
       await expect.poll(() => runFixtureSql(`SELECT llm_profile_id_override FROM ${table} WHERE teacher_id = '${teacherId}'`)).toBe('deepseek-chat-v1');
       await expect(teacherCard.getByTestId('effective-teacher-policy')).toContainText('deepseek-chat-v1');
       await page.reload();
+      await openPersonalizationPolicies(page);
       await schoolCard.getByRole('button', { name: manage, exact: true }).click();
       await expect(profile).toHaveValue('deepseek-chat-v1');
       await expect(teacherCard.getByTestId('effective-teacher-policy')).toContainText('deepseek-chat-v1');

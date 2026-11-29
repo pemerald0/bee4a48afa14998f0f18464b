@@ -2,13 +2,12 @@ use crate::i18n::{format_product_datetime_text, platform_admin_translation, use_
 use crate::views::role_based::components::DashboardSection;
 use api::server_functions::admin_personalization_functions::{
     get_admin_personalization_overview, get_admin_personalization_recovery_preview,
-    list_admin_personalization_teachers,
-    regenerate_admin_personalization_job_with_current_policy,
+    list_admin_personalization_teachers, regenerate_admin_personalization_job_with_current_policy,
     regenerate_admin_personalization_with_current_policy, retry_admin_personalization_failed_scope,
     retry_admin_personalization_job, set_admin_school_personalization_policy,
     set_admin_teacher_personalization_policy, AdminPersonalizationJobDto,
-    AdminPersonalizationMethodDto, AdminPersonalizationRecoveryPreviewRequest,
-    AdminPersonalizationOverviewDto, AdminPersonalizationScopeSummaryDto,
+    AdminPersonalizationMethodDto, AdminPersonalizationOverviewDto,
+    AdminPersonalizationRecoveryPreviewRequest, AdminPersonalizationScopeSummaryDto,
     AdminSchoolPersonalizationPolicyDto, AdminTeacherPersonalizationPolicyDto,
     RetryAdminPersonalizationScopeRequest, SetAdminSchoolPersonalizationPolicyRequest,
     SetAdminTeacherPersonalizationPolicyRequest,
@@ -268,6 +267,8 @@ fn RecoveryPanel(
     let mut teacher = use_signal(String::new);
     let mut assignment = use_signal(String::new);
     let mut selected_job = use_signal(String::new);
+    let mut expanded_job = use_signal(String::new);
+    let mut status = use_signal(String::new);
 
     let school_id = if school() == "__choose__" {
         None
@@ -291,8 +292,7 @@ fn RecoveryPanel(
             let name = jobs
                 .iter()
                 .find(|j| {
-                    j.teacher_user_id == id
-                        && Some(j.school_id.as_str()) == school_id.as_deref()
+                    j.teacher_user_id == id && Some(j.school_id.as_str()) == school_id.as_deref()
                 })
                 .map(|j| j.teacher_name.clone())
                 .unwrap_or_else(|| id.clone());
@@ -318,8 +318,24 @@ fn RecoveryPanel(
         })
         .collect();
 
+    let selected_status = status();
+    let filtered_jobs: Vec<_> = jobs
+        .iter()
+        .filter(|job| {
+            school_id.as_ref().is_none_or(|id| &job.school_id == id)
+                && teacher_id.as_ref().is_none_or(|id| &job.teacher_user_id == id)
+                && assignment_id.as_ref().is_none_or(|id| &job.assignment_id == id)
+                && match selected_status.as_str() {
+                    "" => true,
+                    "historical" => !job.is_current,
+                    state => job.is_current && job.status == state,
+                }
+        })
+        .cloned()
+        .collect();
+
     let target = match mode().as_str() {
-        "job" => jobs
+        "job" => filtered_jobs
             .iter()
             .find(|j| j.job_id == selected_job())
             .map(|j| RecoveryTarget {
@@ -331,7 +347,9 @@ fn RecoveryPanel(
                     "{} · {} · {} · {}",
                     j.school_name, j.teacher_name, j.assignment_title, j.student_reference
                 ),
-                candidates: i64::from(j.is_current && matches!(j.status.as_str(), "failed" | "cancelled")),
+                candidates: i64::from(
+                    j.is_current && matches!(j.status.as_str(), "failed" | "cancelled"),
+                ),
                 original_policy: Some(format!(
                     "{} · {} v{} · {}",
                     j.llm_profile_id, j.policy_scope, j.policy_version, j.model_name
@@ -353,7 +371,12 @@ fn RecoveryPanel(
                         .map(|p| p.school_name.clone())
                         .unwrap_or_else(|| id.clone())
                 })
-                .unwrap_or_else(|| t("platform_admin.personalization.retry_scope_all_schools", locale));
+                .unwrap_or_else(|| {
+                    t(
+                        "platform_admin.personalization.retry_scope_all_schools",
+                        locale,
+                    )
+                });
             let mut parts = vec![school_name];
             if let Some(id) = &teacher_id {
                 parts.push(
@@ -387,7 +410,91 @@ fn RecoveryPanel(
     };
 
     rsx! {
-        section { class: "et-ui-card space-y-3 p-4", "data-testid": "admin-recovery-panel",
+        div { class: "space-y-4",
+            section { class: "et-ui-card space-y-3 p-4", "data-testid": "admin-job-filters",
+                h3 { class: "font-semibold", {t("platform_admin.personalization.job_filters", locale)} }
+                p { class: "text-sm", {t("platform_admin.personalization.job_filter_hint", locale)} }
+                div { class: "grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4",
+                    label { class: "block min-w-0 text-sm font-medium",
+                        {t("platform_admin.personalization.schools", locale)}
+                        select { class: "mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-3 py-2 dark:border-gray-700 dark:bg-gray-900",
+                            "data-testid": "admin-recovery-school",
+                            value: "{school}",
+                            disabled: busy(),
+                            onchange: move |event| {
+                                confirmation.set(None);
+                                selected_job.set(String::new());
+                                expanded_job.set(String::new());
+                                school.set(event.value());
+                                teacher.set(String::new());
+                                assignment.set(String::new());
+                            },
+                            option { value: "__choose__", {t("platform_admin.personalization.recovery_choose", locale)} }
+                            option { value: "", {t("platform_admin.personalization.retry_scope_all_schools", locale)} }
+                            for item in schools.iter() {
+                                option { key: "{item.school_id}", value: "{item.school_id}", "{item.school_name}" }
+                            }
+                        }
+                    }
+                    label { class: "block min-w-0 text-sm font-medium",
+                        {t("platform_admin.personalization.teachers", locale)}
+                        select { class: "mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-3 py-2 dark:border-gray-700 dark:bg-gray-900",
+                            "data-testid": "admin-recovery-teacher",
+                            value: "{teacher}",
+                            disabled: busy() || school_id.is_none(),
+                            onchange: move |event| {
+                                confirmation.set(None);
+                                selected_job.set(String::new());
+                                expanded_job.set(String::new());
+                                teacher.set(event.value());
+                                assignment.set(String::new());
+                            },
+                            option { value: "", {t("platform_admin.personalization.recovery_all", locale)} }
+                            for (id, name) in teachers.iter() {
+                                option { key: "{id}", value: "{id}", "{name}" }
+                            }
+                        }
+                    }
+                    label { class: "block min-w-0 text-sm font-medium",
+                        {t("platform_admin.personalization.retry_scope_assignment", locale)}
+                        select { class: "mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-3 py-2 dark:border-gray-700 dark:bg-gray-900",
+                            "data-testid": "admin-recovery-assignment",
+                            value: "{assignment}",
+                            disabled: busy() || teacher_id.is_none(),
+                            onchange: move |event| {
+                                confirmation.set(None);
+                                selected_job.set(String::new());
+                                expanded_job.set(String::new());
+                                assignment.set(event.value());
+                            },
+                            option { value: "", {t("platform_admin.personalization.recovery_all", locale)} }
+                            for (id, name) in assignments.iter() {
+                                option { key: "{id}", value: "{id}", "{name}" }
+                            }
+                        }
+                    }
+                    label { class: "block min-w-0 text-sm font-medium",
+                        {t("platform_admin.personalization.status", locale)}
+                        select { class: "mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-3 py-2 dark:border-gray-700 dark:bg-gray-900",
+                            "data-testid": "admin-job-status-filter",
+                            value: "{status}",
+                            disabled: busy(),
+                            onchange: move |event| {
+                                confirmation.set(None);
+                                selected_job.set(String::new());
+                                expanded_job.set(String::new());
+                                status.set(event.value());
+                            },
+                            option { value: "", {t("platform_admin.personalization.recovery_all", locale)} }
+                            for state in ["queued", "running", "succeeded", "failed", "cancelled"] {
+                                option { value: "{state}", {stage_label(state, locale)} }
+                            }
+                            option { value: "historical", {t("platform_admin.personalization.historical_executions", locale)} }
+                        }
+                    }
+                }
+            }
+            section { class: "et-ui-card space-y-3 p-4", id: "admin-personalization-recovery", "data-testid": "admin-recovery-panel",
             h3 { class: "text-lg font-semibold", {t("platform_admin.personalization.recovery_title", locale)} }
             label { class: "block text-sm font-medium",
                 {t("platform_admin.personalization.recovery_context", locale)}
@@ -413,71 +520,21 @@ fn RecoveryPanel(
                         disabled: busy(),
                         onchange: move |event| {
                             confirmation.set(None);
-                            selected_job.set(event.value());
+                            let id = event.value();
+                            selected_job.set(id.clone());
+                            expanded_job.set(id);
                         },
                         option { value: "", {t("platform_admin.personalization.recovery_choose", locale)} }
-                        for job in jobs.iter() {
+                        for job in filtered_jobs.iter() {
                             option { key: "{job.job_id}", value: "{job.job_id}",
                                 {format!("{} · {} · {} · {}", job.assignment_title, job.school_name, job.student_reference, stage_label(&job.status, locale))}
                             }
                         }
                     }
                 }
-            } else if mode() == "scope" {
-                div { class: "grid grid-cols-1 gap-3 sm:grid-cols-3",
-                    label { class: "block min-w-0 text-sm font-medium",
-                        {t("platform_admin.personalization.schools", locale)}
-                        select { class: "mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-3 py-2 dark:border-gray-700 dark:bg-gray-900",
-                            "data-testid": "admin-recovery-school",
-                            value: "{school}",
-                            disabled: busy(),
-                            onchange: move |event| {
-                                confirmation.set(None);
-                                school.set(event.value());
-                                teacher.set(String::new());
-                                assignment.set(String::new());
-                            },
-                            option { value: "__choose__", {t("platform_admin.personalization.recovery_choose", locale)} }
-                            option { value: "", {t("platform_admin.personalization.retry_scope_all_schools", locale)} }
-                            for item in schools.iter() {
-                                option { key: "{item.school_id}", value: "{item.school_id}", "{item.school_name}" }
-                            }
-                        }
-                    }
-                    label { class: "block min-w-0 text-sm font-medium",
-                        {t("platform_admin.personalization.teachers", locale)}
-                        select { class: "mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-3 py-2 dark:border-gray-700 dark:bg-gray-900",
-                            "data-testid": "admin-recovery-teacher",
-                            value: "{teacher}",
-                            disabled: busy() || school_id.is_none(),
-                            onchange: move |event| {
-                                confirmation.set(None);
-                                teacher.set(event.value());
-                                assignment.set(String::new());
-                            },
-                            option { value: "", {t("platform_admin.personalization.recovery_all", locale)} }
-                            for (id, name) in teachers.iter() {
-                                option { key: "{id}", value: "{id}", "{name}" }
-                            }
-                        }
-                    }
-                    label { class: "block min-w-0 text-sm font-medium",
-                        {t("platform_admin.personalization.retry_scope_assignment", locale)}
-                        select { class: "mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-3 py-2 dark:border-gray-700 dark:bg-gray-900",
-                            "data-testid": "admin-recovery-assignment",
-                            value: "{assignment}",
-                            disabled: busy() || teacher_id.is_none(),
-                            onchange: move |event| {
-                                confirmation.set(None);
-                                assignment.set(event.value());
-                            },
-                            option { value: "", {t("platform_admin.personalization.recovery_all", locale)} }
-                            for (id, name) in assignments.iter() {
-                                option { key: "{id}", value: "{id}", "{name}" }
-                            }
-                        }
-                    }
-                }
+            }
+            if mode() == "scope" {
+                p { class: "text-sm", {t("platform_admin.personalization.recovery_scope_hint", locale)} }
             }
             if stale {
                 p { class: "text-sm", {t("platform_admin.personalization.overview_stale", locale)} }
@@ -485,6 +542,32 @@ fn RecoveryPanel(
                 RecoveryActions { target }
             } else if !mode().is_empty() {
                 p { class: "text-sm", {t("platform_admin.personalization.recovery_choose", locale)} }
+            }
+            }
+            if filtered_jobs.is_empty() {
+                div { class: "et-ui-card p-4 text-sm", {t("platform_admin.personalization.job_filter_empty", locale)} }
+            } else {
+                div { class: "space-y-2", "data-testid": "admin-job-list",
+                    for job in filtered_jobs.iter() {
+                        PersonalizationJobCard {
+                            key: "{job.job_id}",
+                            job: job.clone(),
+                            expanded: expanded_job() == job.job_id,
+                            on_inspect: move |id: String| {
+                                if !busy() {
+                                    confirmation.set(None);
+                                    if expanded_job() == id {
+                                        expanded_job.set(String::new());
+                                    } else {
+                                        expanded_job.set(id.clone());
+                                        selected_job.set(id);
+                                        mode.set("job".to_string());
+                                    }
+                                }
+                            },
+                        }
+                    }
+                }
             }
         }
     }
@@ -810,8 +893,8 @@ pub fn PlatformPersonalizationSection() -> Element {
                 // Bounded observation window, with slower reads as work
                 // continues. A manual/focus refresh starts a new window.
                 for delay in [
-                    1_000_u32, 2_000, 4_000, 5_000, 5_000, 5_000, 5_000, 5_000, 10_000,
-                    10_000, 10_000, 10_000, 10_000, 10_000, 10_000, 10_000, 10_000,
+                    1_000_u32, 2_000, 4_000, 5_000, 5_000, 5_000, 5_000, 5_000, 10_000, 10_000,
+                    10_000, 10_000, 10_000, 10_000, 10_000, 10_000, 10_000,
                 ] {
                     TimeoutFuture::new(delay).await;
                     let active = last_overview
@@ -841,6 +924,9 @@ pub fn PlatformPersonalizationSection() -> Element {
             let document = window.document()?;
             let listener = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
                 if admin_document_visible() {
+                    if !recovery_pending() {
+                        active_confirmation.set(None);
+                    }
                     refresh_requested.set(true);
                     poll_epoch.set(poll_epoch().saturating_add(1));
                 }
@@ -944,7 +1030,7 @@ pub fn PlatformPersonalizationSection() -> Element {
                         button {
                             r#type: "button",
                             class: "et-ui-button et-ui-button--secondary et-ui-button--lg",
-                            disabled: overview_loading(),
+                            disabled: overview_loading() || recovery_pending(),
                             onclick: move |_| {
                                 active_confirmation.set(None);
                                 refresh_requested.set(true);
@@ -1013,6 +1099,10 @@ pub fn PlatformPersonalizationSection() -> Element {
                                     {format!("{}: {} · {} · v{}", t("platform_admin.personalization.persisted_profile", locale), school_name, saved_profile, version)}
                                 }
                             }
+                            details { class: "et-ui-card p-4 space-y-4", "data-testid": "admin-personalization-policies",
+                                summary { class: "min-h-[44px] cursor-pointer font-semibold",
+                                    {t("platform_admin.personalization.policies_section", locale)}
+                                }
                             section { class: "space-y-3",
                                 h2 { class: "text-lg font-semibold text-gray-900 dark:text-white",
                                     {t("platform_admin.personalization.schools", locale)}
@@ -1106,6 +1196,8 @@ pub fn PlatformPersonalizationSection() -> Element {
                                 }
                             }
 
+                            }
+
                             section { class: "space-y-3",
                                 h2 { class: "text-lg font-semibold text-gray-900 dark:text-white",
                                     {t("platform_admin.personalization.jobs", locale)}
@@ -1115,20 +1207,6 @@ pub fn PlatformPersonalizationSection() -> Element {
                                     summaries: data.summaries.clone(),
                                     jobs: data.recent_jobs.clone(),
                                     stale: overview_error(),
-                                }
-                                if data.recent_jobs.is_empty() {
-                                    div { class: "et-ui-card p-6 text-sm text-gray-500",
-                                        {t("platform_admin.personalization.jobs_empty", locale)}
-                                    }
-                                } else {
-                                    div { class: "space-y-3",
-                                        for job in data.recent_jobs.iter() {
-                                            PersonalizationJobCard {
-                                                key: "{job.job_id}",
-                                                job: job.clone(),
-                                            }
-                                        }
-                                    }
                                 }
                             }
                         },
@@ -1165,14 +1243,21 @@ fn CapabilityPanel(
                     {format!("{}: {}", t("platform_admin.personalization.gateway", locale), gateway_state)}
                 }
             }
-            dl { class: "mt-4 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 xl:grid-cols-6",
-                CompactField { label: t("platform_admin.personalization.mode", locale), value: capability.llm_mode }
-                CompactField { label: t("platform_admin.personalization.profile", locale), value: capability.llm_profile }
-                CompactField { label: t("platform_admin.personalization.provider", locale), value: capability.provider }
-                CompactField { label: t("platform_admin.personalization.model", locale), value: capability.model }
+            dl { class: "mt-3 grid grid-cols-1 gap-2 text-sm sm:grid-cols-3",
                 CompactField { label: t("platform_admin.personalization.configured", locale), value: if capability.gateway_reachable { yes_no(capability.configured, locale) } else { t("platform_admin.personalization.gateway_unknown", locale) } }
                 CompactField { label: t("platform_admin.personalization.circuit", locale), value: capability.circuit }
-                CompactField { label: t("platform_admin.personalization.last_provider_verified", locale), value: capability.last_provider_verified_at.unwrap_or_else(|| t("platform_admin.personalization.gateway_unknown", locale)) }
+                CompactField { label: t("platform_admin.personalization.last_provider_verified", locale), value: capability.last_provider_verified_at.map(|value| format_product_datetime_text(&value, locale)).unwrap_or_else(|| t("platform_admin.personalization.gateway_unknown", locale)) }
+            }
+            details { class: "mt-3 border-t border-gray-200 pt-2 dark:border-gray-700",
+                summary { class: "min-h-[44px] cursor-pointer font-medium",
+                    {t("platform_admin.personalization.capability_details", locale)}
+                }
+                dl { class: "grid grid-cols-1 gap-2 text-sm sm:grid-cols-2",
+                    CompactField { label: t("platform_admin.personalization.mode", locale), value: capability.llm_mode }
+                    CompactField { label: t("platform_admin.personalization.profile", locale), value: capability.llm_profile }
+                    CompactField { label: t("platform_admin.personalization.provider", locale), value: capability.provider }
+                    CompactField { label: t("platform_admin.personalization.model", locale), value: capability.model }
+                }
             }
         }
     }
@@ -1499,8 +1584,42 @@ fn TeacherPolicyCard(
 }
 
 #[component]
-fn PersonalizationJobCard(job: AdminPersonalizationJobDto) -> Element {
+fn PersonalizationJobCard(
+    job: AdminPersonalizationJobDto,
+    expanded: bool,
+    on_inspect: EventHandler<String>,
+) -> Element {
     let locale = use_locale().current();
+    let busy = use_context::<Signal<bool>>();
+    let job_id = job.job_id.clone();
+    let last_event = job
+        .completed_at
+        .as_deref()
+        .or(job.heartbeat_at.as_deref())
+        .or(job.started_at.as_deref())
+        .unwrap_or(&job.created_at);
+    let first_provider_attempt = job
+        .gateway_failures
+        .iter()
+        .filter(|failure| {
+            matches!(
+                failure.provider_dispatch_state.as_str(),
+                "attempted" | "responded"
+            )
+        })
+        .min_by(|a, b| {
+            a.recorded_at
+                .cmp(&b.recorded_at)
+                .then_with(|| a.request_id.cmp(&b.request_id))
+        })
+        .map(|failure| failure.request_id.clone());
+    let mut ordered_failures: Vec<_> = job.gateway_failures.iter().collect();
+    if let Some(id) = &first_provider_attempt {
+        if let Some(index) = ordered_failures.iter().position(|f| &f.request_id == id) {
+            let first = ordered_failures.remove(index);
+            ordered_failures.insert(0, first);
+        }
+    }
     let prompt_tokens = job
         .prompt_tokens
         .map(|value| value.to_string())
@@ -1515,13 +1634,15 @@ fn PersonalizationJobCard(job: AdminPersonalizationJobDto) -> Element {
         .unwrap_or_else(|| "—".to_string());
 
     rsx! {
-        article { class: "et-ui-card p-5",
+        article { class: "et-ui-card p-4", "data-testid": "admin-personalization-job",
             div { class: "flex flex-wrap items-start justify-between gap-3",
                 div {
                     h3 { class: "font-semibold text-gray-900 dark:text-white", "{job.assignment_title}" }
                     p { class: "mt-1 text-sm text-gray-500", "{job.school_name} · {job.teacher_name}" }
-                    p { class: "mt-1 text-xs text-gray-500", dir: "ltr",
-                        {format!("{}: {}", t("platform_admin.personalization.student_ref", locale), job.student_reference)}
+                    p { class: "mt-1 text-xs text-gray-600 dark:text-gray-300",
+                        {t("platform_admin.personalization.student_ref", locale)}
+                        ": "
+                        bdi { "{job.student_reference}" }
                     }
                 }
                 div { class: "flex flex-wrap gap-2",
@@ -1539,6 +1660,34 @@ fn PersonalizationJobCard(job: AdminPersonalizationJobDto) -> Element {
                 }
             }
 
+            div { class: "mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm",
+                p { class: "break-words", bdi { "{job.model_name}" } }
+                p {
+                    {t("platform_admin.personalization.attempts", locale)}
+                    ": "
+                    bdi { "{job.attempt_count}" }
+                }
+                p {
+                    {t("platform_admin.personalization.last_event", locale)}
+                    ": "
+                    bdi { {format_product_datetime_text(last_event, locale)} }
+                }
+            }
+            button { r#type: "button",
+                class: "et-ui-button et-ui-button--secondary et-ui-button--lg mt-3",
+                "data-testid": "admin-job-details-toggle",
+                "aria-expanded": "{expanded}",
+                "aria-controls": "admin-job-details-{job.job_id}",
+                disabled: busy(),
+                onclick: move |_| on_inspect.call(job_id.clone()),
+                if expanded {
+                    {t("platform_admin.personalization.job_hide_details", locale)}
+                } else {
+                    {t("platform_admin.personalization.job_view_details", locale)}
+                }
+            }
+            if expanded {
+                div { id: "admin-job-details-{job.job_id}", class: "mt-3 border-t border-gray-200 pt-3 dark:border-gray-700",
             dl { class: "mt-4 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 xl:grid-cols-4",
                 CompactField {
                     label: t("platform_admin.personalization.profile", locale),
@@ -1587,7 +1736,7 @@ fn PersonalizationJobCard(job: AdminPersonalizationJobDto) -> Element {
             }
 
             details { class: "mt-4 rounded-lg border border-gray-200 p-3 text-sm dark:border-gray-700",
-                summary { class: "cursor-pointer font-medium",
+                summary { class: "min-h-[44px] cursor-pointer font-medium",
                     {t("platform_admin.personalization.context", locale)}
                 }
                 dl { class: "mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3",
@@ -1623,7 +1772,7 @@ fn PersonalizationJobCard(job: AdminPersonalizationJobDto) -> Element {
                     p { class: "font-medium", {t("platform_admin.personalization.error", locale)} }
                     p { class: "mt-1", "{failure_label(job.last_error_code.as_deref(), locale)}" }
                     details { class: "mt-2",
-                        summary { class: "cursor-pointer", {t("platform_admin.personalization.diagnostic_details", locale)} }
+                        summary { class: "min-h-[44px] cursor-pointer", {t("platform_admin.personalization.diagnostic_details", locale)} }
                         p { class: "mt-2 break-all",
                             {t("platform_admin.personalization.diagnostic_code", locale)}
                             ": "
@@ -1640,14 +1789,19 @@ fn PersonalizationJobCard(job: AdminPersonalizationJobDto) -> Element {
 
             if !job.gateway_failures.is_empty() {
                 details { class: "mt-4 rounded-lg border border-gray-200 p-3 text-sm dark:border-gray-700",
-                    summary { class: "cursor-pointer font-medium",
+                    summary { class: "min-h-[44px] cursor-pointer font-medium",
                         {t("platform_admin.personalization.gateway_history", locale)}
                     }
                     p { class: "mt-2 text-xs text-gray-500",
                         {t("platform_admin.personalization.gateway_history_hint", locale)}
                     }
-                    for failure in job.gateway_failures.iter() {
+                    for failure in ordered_failures.iter() {
                         div { key: "{failure.request_id}", "data-testid": "gateway-failure-record", class: "mt-3 border-t border-gray-200 pt-3 dark:border-gray-700",
+                            if first_provider_attempt.as_deref() == Some(failure.request_id.as_str()) {
+                                p { class: "font-semibold", "data-testid": "first-provider-attempt",
+                                    {t("platform_admin.personalization.first_provider_attempt", locale)}
+                                }
+                            }
                             p { class: "font-medium", "{failure_label(Some(&failure.diagnostic_code), locale)}" }
                             dl { class: "mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2",
                                 CompactField { label: t("platform_admin.personalization.diagnostic_code", locale), value: failure.diagnostic_code.clone() }
@@ -1661,7 +1815,7 @@ fn PersonalizationJobCard(job: AdminPersonalizationJobDto) -> Element {
                                 CompactField { label: t("platform_admin.personalization.gateway_retry_delay", locale), value: failure.retry_after_seconds.map(|seconds| seconds.to_string()).unwrap_or_else(|| "—".to_string()) }
                                 CompactField { label: t("platform_admin.personalization.gateway_dispatch", locale), value: t(match failure.provider_dispatch_state.as_str() { "blocked" => "platform_admin.personalization.gateway_blocked", "attempted" => "platform_admin.personalization.gateway_attempted", "responded" => "platform_admin.personalization.gateway_responded", _ => "platform_admin.personalization.gateway_unknown" }, locale) }
                                 CompactField { label: t("platform_admin.personalization.gateway_provider_reason", locale), value: failure.provider_failure_reason.clone().unwrap_or_else(|| "—".to_string()) }
-                                CompactField { label: t("platform_admin.personalization.gateway_provider_status", locale), value: failure.upstream_http_status.map(|status| status.to_string()).unwrap_or_else(|| "—".to_string()) }
+                                CompactField { label: t("platform_admin.personalization.gateway_provider_status", locale), value: failure.upstream_http_status.map(|status| status.to_string()).unwrap_or_else(|| t("platform_admin.personalization.gateway_unknown", locale)) }
                                 CompactField { label: t("platform_admin.personalization.gateway_provider_attempts", locale), value: failure.provider_transport_attempts.map(|count| count.to_string()).unwrap_or_else(|| "—".to_string()) }
                                 CompactField { label: t("platform_admin.personalization.gateway_retry_at", locale), value: failure.scheduled_retry_at.clone().unwrap_or_else(|| "—".to_string()) }
                             }
@@ -1670,7 +1824,8 @@ fn PersonalizationJobCard(job: AdminPersonalizationJobDto) -> Element {
                     }
                 }
             }
-
+                }
+            }
         }
     }
 }
@@ -1682,7 +1837,7 @@ fn CopyDiagnosticReference(reference: String) -> Element {
     rsx! {
         button {
             r#type: "button",
-            class: "mt-2 rounded-lg border border-gray-300 px-3 py-2 text-sm dark:border-gray-700",
+            class: "et-ui-button et-ui-button--secondary et-ui-button--lg mt-2",
             onclick: move |_| {
                 #[cfg(target_arch = "wasm32")]
                 {

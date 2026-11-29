@@ -329,100 +329,10 @@ impl AssignmentPersonalizationJobRepository {
             ));
         }
 
-        let active = sqlx::query_scalar::<_, bool>(
-            r#"
-            SELECT NOT COALESCE(public.get_elevated_operation(), FALSE)
-               AND EXISTS (
-                   SELECT 1 FROM public.users actor
-                   JOIN public.roles role ON role.id = actor.role_id
-                   WHERE actor.id = $1
-                     AND actor.is_active
-                     AND role.name::text = 'PlatformAdmin'
-               )
-            "#,
-        )
-        .bind(actor_id)
-        .fetch_one(&*self.base.pool())
-        .await?;
-        if !active {
-            return Err(RepositoryError::Unauthorized);
-        }
-
         let rows = sqlx::query(
             r#"
-            WITH candidates AS (
-                SELECT job.llm_profile_id AS original_profile,
-                       job.model_name AS original_model,
-                       job.policy_scope AS original_scope,
-                       job.policy_version AS original_version,
-                       job.delivery_policy AS original_delivery,
-                       effective.llm_profile_id AS current_profile,
-                       effective.policy_scope AS current_scope,
-                       effective.policy_version AS current_version,
-                       effective.delivery_policy AS current_delivery
-                FROM public.assignment_personalization_jobs job
-                JOIN public.assignments assignment ON assignment.id = job.assignment_id
-                JOIN public.custom_assignments custom_assignment
-                  ON custom_assignment.assignment_id = job.assignment_id
-                 AND custom_assignment.student_id = job.student_id
-                CROSS JOIN LATERAL public.resolve_assignment_personalization_policy_v2(
-                    job.school_id, job.requested_by
-                ) effective
-                WHERE job.status IN ('failed', 'cancelled')
-                  AND assignment.status = 'Published'::assignment_status
-                  AND custom_assignment.prompt_ctx IS NULL
-                  AND effective.enabled AND NOT effective.paused
-                  AND ($1::uuid IS NULL OR job.id = $1)
-                  AND ($2::uuid IS NULL OR job.school_id = $2)
-                  AND ($3::uuid IS NULL OR job.requested_by = $3)
-                  AND ($4::uuid IS NULL OR job.assignment_id = $4)
-                  AND NOT EXISTS (
-                      SELECT 1 FROM public.assignment_personalization_jobs newer
-                      WHERE newer.assignment_id = job.assignment_id
-                        AND newer.student_id = job.student_id
-                        AND newer.profile_name = job.profile_name
-                        AND newer.profile_version = job.profile_version
-                        AND newer.execution_generation > job.execution_generation
-                  )
-                  -- Regeneration additionally revalidates active teaching and
-                  -- enrollment relationships, exactly as the existing mutation.
-                  AND (NOT $5::boolean OR EXISTS (
-                      SELECT 1
-                      FROM public.teachers teacher
-                      JOIN public.users teacher_user ON teacher_user.id = teacher.user_id
-                      JOIN public.roles teacher_role ON teacher_role.id = teacher_user.role_id
-                      JOIN public.class_sections class_section ON class_section.id = job.class_section_id
-                          AND class_section.id = assignment.class_section_id
-                          AND class_section.school_id = job.school_id
-                      JOIN public.teaching_assignments teaching_assignment
-                        ON teaching_assignment.teacher_id = teacher.id
-                       AND teaching_assignment.class_section_id = assignment.class_section_id
-                      JOIN public.students student ON student.id = job.student_id
-                          AND student.school_id = job.school_id
-                      JOIN public.users student_user ON student_user.id = student.user_id
-                          AND student_user.school_id = job.school_id
-                      JOIN public.enrollments enrollment
-                        ON enrollment.student_id = student.id
-                       AND enrollment.class_section_id = assignment.class_section_id
-                      WHERE teacher.user_id = job.requested_by
-                        AND teacher.id = assignment.teacher_id
-                        AND teacher.school_id = job.school_id
-                        AND teacher_user.is_active AND student_user.is_active
-                        AND teacher_role.name::text = 'Teacher'
-                  ))
-                ORDER BY job.created_at, job.id
-                LIMIT CASE WHEN $1::uuid IS NULL THEN 100 ELSE 1 END
-            )
-            SELECT original_profile, original_model, original_scope, original_version,
-                   original_delivery, current_profile, current_scope, current_version,
-                   current_delivery, COUNT(*) AS count
-            FROM candidates
-            GROUP BY original_profile, original_model, original_scope, original_version,
-                     original_delivery, current_profile, current_scope, current_version,
-                     current_delivery
-            ORDER BY original_profile, original_model, original_scope, original_version,
-                     original_delivery, current_profile, current_scope, current_version,
-                     current_delivery
+            SELECT *
+            FROM public.preview_assignment_personalization_recovery_admin($1, $2, $3, $4, $5)
             "#,
         )
         .bind(job_id)

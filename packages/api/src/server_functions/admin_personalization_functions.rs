@@ -299,34 +299,12 @@ async fn validate_regeneration_gateway(
     if job_id.is_none() && school_id.is_none() {
         return Err(ServerFnError::new("Explicit job or school scope required"));
     }
+    // The preview projection uses the same authorized catalog boundary as
+    // regeneration. Direct RLS joins can silently hide every eligible job.
     let current_profiles = sqlx::query_scalar::<_, String>(
         r#"
-        SELECT DISTINCT effective.llm_profile_id
-        FROM public.assignment_personalization_jobs AS job
-        JOIN public.assignments AS assignment ON assignment.id = job.assignment_id
-        JOIN public.custom_assignments AS custom_assignment
-          ON custom_assignment.assignment_id = job.assignment_id
-         AND custom_assignment.student_id = job.student_id
-        CROSS JOIN LATERAL public.resolve_assignment_personalization_policy_v2(
-          job.school_id, job.requested_by
-        ) AS effective
-        WHERE job.status IN ('failed', 'cancelled')
-          AND assignment.status = 'Published'::assignment_status
-          AND custom_assignment.prompt_ctx IS NULL
-          AND effective.enabled AND NOT effective.paused
-          AND ( $1::uuid IS NULL OR job.id = $1 )
-          AND ( $2::uuid IS NULL OR job.school_id = $2 )
-          AND ( $3::uuid IS NULL OR job.requested_by = $3 )
-          AND ( $4::uuid IS NULL OR job.assignment_id = $4 )
-          AND NOT EXISTS (
-            SELECT 1 FROM public.assignment_personalization_jobs newer
-            WHERE newer.assignment_id = job.assignment_id
-              AND newer.student_id = job.student_id
-              AND newer.profile_name = job.profile_name
-              AND newer.profile_version = job.profile_version
-              AND newer.execution_generation > job.execution_generation
-          )
-        LIMIT 100
+        SELECT DISTINCT current_profile
+        FROM public.preview_assignment_personalization_recovery_admin($1, $2, $3, $4, TRUE)
         "#,
     )
     .bind(job_id)

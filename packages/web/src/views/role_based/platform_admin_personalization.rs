@@ -415,7 +415,7 @@ fn RecoveryPanel(
 
     rsx! {
         div { class: "space-y-4",
-            section { class: "et-ui-card space-y-3 p-4", "data-testid": "admin-job-filters",
+            section { class: "et-ui-card min-w-0 space-y-3 p-4", "data-testid": "admin-job-filters",
                 h3 { class: "font-semibold", {t("platform_admin.personalization.job_filters", locale)} }
                 p { class: "text-sm", {t("platform_admin.personalization.job_filter_hint", locale)} }
                 div { class: "grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4",
@@ -498,7 +498,7 @@ fn RecoveryPanel(
                     }
                 }
             }
-            section { class: "et-ui-card space-y-3 p-4", id: "admin-personalization-recovery", "data-testid": "admin-recovery-panel",
+            section { class: "et-ui-card min-w-0 space-y-3 p-4", id: "admin-personalization-recovery", "data-testid": "admin-recovery-panel",
             h3 { class: "text-lg font-semibold", {t("platform_admin.personalization.recovery_title", locale)} }
             label { class: "block text-sm font-medium",
                 {t("platform_admin.personalization.recovery_context", locale)}
@@ -1694,7 +1694,7 @@ fn PersonalizationJobCard(
         .unwrap_or_else(|| "—".to_string());
 
     rsx! {
-        article { class: "et-ui-card p-4", "data-testid": "admin-personalization-job",
+        article { class: "et-ui-card min-w-0 p-4 break-words", "data-testid": "admin-personalization-job",
             div { class: "flex flex-wrap items-start justify-between gap-3",
                 div {
                     h3 { class: "font-semibold text-gray-900 dark:text-white", "{job.assignment_title}" }

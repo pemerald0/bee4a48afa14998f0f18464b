@@ -1409,6 +1409,22 @@ async fn platform_admin_scope_summaries_and_bulk_retry_are_exact_and_bounded() {
     .expect("retry bounded failed assignment scope");
     assert_eq!(retried, 2);
 
+    // A repeated scoped request cannot requeue already queued jobs.
+    let repeated = run_as(
+        fixture.pool.as_ref(),
+        actor(platform_admin, "PlatformAdmin", fixture.school_id),
+        repository.retry_failed_scope_for_platform_admin(
+            platform_admin,
+            Some(fixture.school_id),
+            Some(fixture.teacher_user),
+            Some(fixture.assignment_id),
+            100,
+        ),
+    )
+    .await
+    .expect("revalidate already queued assignment scope");
+    assert_eq!(repeated, 0);
+
     let states: Vec<(String, i32)> = sqlx::query_as(
         r#"
         SELECT status, attempt_count

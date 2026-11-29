@@ -276,6 +276,7 @@ test('admin retry and offline worker completion clear teacher current failure @s
     expect((await retryResponse).ok()).toBeTruthy();
     expect(fixtureSql(`SELECT status FROM assignment_personalization_jobs WHERE id='${job}'`)).toBe('queued');
     await expect(card).toContainText('Status: Queued');
+    await expect(recovery.getByTestId('admin-recovery-actions')).toHaveCount(0);
     const adminChecked = page.getByTestId('admin-overview-last-checked').locator('bdi');
     const checkedBefore = await adminChecked.getAttribute('data-checked-at');
     expect(checkedBefore).not.toBeNull();

@@ -570,6 +570,33 @@ for (const scenario of [
     await expect(page.getByTestId('admin-recovery-result')).toHaveAttribute('role', 'alert');
     await expect(originalConfirmation).toHaveCount(0);
 
+    // A denied mutation must report failure; a zero response is a distinct
+    // accepted no-op. Neither synthetic response is forwarded to the worker.
+    const retryTrigger = recovery.getByRole('button', { name: copy.retryFailedScope, exact: true });
+    const result = page.getByTestId('admin-recovery-result');
+    allowHttpResponse(retryPath, 403);
+    await page.route(retryPattern, route => route.fulfill({
+      status: 403, contentType: 'text/plain', body: 'Synthetic authorization denial',
+    }), { times: 1 });
+    await retryTrigger.click();
+    await originalConfirmation.getByRole('button', {
+      name: /Confirm retry with original settings|تأیید تلاش مجدد با تنظیمات قبلی/,
+    }).click();
+    await expect(originalConfirmation).toHaveCount(0);
+    await expect(result).toHaveAttribute('role', 'alert');
+    await expect.poll(() => retryRequests.length).toBe(2);
+    await page.route(retryPattern, route => route.fulfill({
+      status: 200, contentType: 'application/json', body: '0',
+    }), { times: 1 });
+    await retryTrigger.click();
+    await originalConfirmation.getByRole('button', {
+      name: /Confirm retry with original settings|تأیید تلاش مجدد با تنظیمات قبلی/,
+    }).click();
+    await expect(result).toHaveAttribute('role', 'status');
+    await expect(result).toContainText(/No eligible jobs were changed|هیچ کار واجد شرایطی تغییر نکرد/);
+    await expect(originalConfirmation).toHaveCount(0);
+    await expect.poll(() => retryRequests.length).toBe(3);
+
     await regenerate.click();
     const confirmation = recovery.getByRole('alertdialog');
     await expect(confirmation).toBeVisible();
@@ -642,6 +669,75 @@ for (const scenario of [
       await expect(body).not.toContainText('Recent personalization jobs');
       await expect(body).not.toContainText('AI gateway is temporarily unavailable');
     }
+  });
+
+  test(`admin recovery cockpit reflows and preserves accessible actions in ${scenario.locale} @smoke @platform-admin @personalization @i18n @accessibility`, async ({ page }, info) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openAdminRoute(page, scenario.locale, '/dashboard/personalization');
+    const recovery = page.getByTestId('admin-recovery-panel');
+    const filters = page.getByTestId('admin-job-filters');
+    const original = recovery.locator('#admin-recovery-original-trigger');
+    const regenerate = recovery.locator('#admin-recovery-regenerate-trigger');
+    await filters.getByTestId('admin-recovery-school').selectOption(SCHOOL_A_ID);
+    await recovery.getByTestId('admin-recovery-context').selectOption('scope');
+    await expect(original).toBeEnabled();
+    await expect(regenerate).toBeEnabled();
+
+    for (const width of [320, 375, 430, 1280]) {
+      await page.setViewportSize({ width, height: 850 });
+      for (const dark of [false, true]) {
+        await page.evaluate(value => document.documentElement.classList.toggle('dark', value), dark);
+        await expect(original).toBeVisible();
+        await expect(regenerate).toBeVisible();
+        for (const control of [original, regenerate, filters.getByTestId('admin-recovery-school')]) {
+          const measured = await control.evaluate(element => {
+            const css = getComputedStyle(element);
+            const rgb = (value: string) => (value.match(/[\d.]+/g) ?? []).map(Number).slice(0, 3);
+            const lum = (value: number[]) => value.map(channel => {
+              const x = channel / 255;
+              return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+            }).reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
+            const foreground = lum(rgb(css.color));
+            const background = lum(rgb(css.backgroundColor));
+            return {
+              height: element.getBoundingClientRect().height,
+              contrast: (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05),
+            };
+          });
+          expect(measured.height, `${width}px target height`).toBeGreaterThanOrEqual(44);
+          expect(measured.contrast, `${width}px action text contrast`).toBeGreaterThanOrEqual(4.5);
+        }
+        await original.focus();
+        await expect(original).toBeFocused();
+        await expect.poll(() => original.evaluate(element => {
+          const css = getComputedStyle(element);
+          return css.outlineStyle !== 'none' && parseFloat(css.outlineWidth) >= 2;
+        })).toBeTruthy();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
+        if (width === 320 || width === 1280) {
+          await info.attach(`admin-cockpit-${scenario.locale}-${width}-${dark ? 'dark' : 'light'}`, {
+            body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
+            contentType: 'image/png',
+          });
+        }
+      }
+    }
+    // Switching intent or scope cannot inherit a prior confirmation.
+    await original.press('Enter');
+    const dialog = recovery.getByRole('alertdialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toBeFocused();
+    await dialog.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(original).toBeFocused();
+    await original.click();
+    await expect(dialog).toBeVisible();
+    await filters.getByTestId('admin-recovery-school').selectOption('__choose__');
+    await expect(dialog).toHaveCount(0);
+    await expect(recovery.getByTestId('admin-recovery-actions')).toHaveCount(0);
+    await filters.getByTestId('admin-recovery-school').selectOption(SCHOOL_A_ID);
+    await expect(original).toBeEnabled();
+    await expect(dialog).toHaveCount(0);
   });
 
   test(`platform admin audit is readable first and technical on demand in ${scenario.locale} @smoke @final @platform-admin @i18n @workflow-truth`, async ({ page }) => {

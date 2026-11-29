@@ -1680,6 +1680,17 @@ fn PersonalizationJobCard(
             ordered_failures.insert(0, first);
         }
     }
+    let next_action_key = if !job.is_current {
+        "platform_admin.personalization.next_history"
+    } else {
+        match (job.status.as_str(), job.processing_stage.as_str()) {
+            ("queued", "paused") => "platform_admin.personalization.next_paused",
+            ("queued" | "running", _) => "platform_admin.personalization.next_wait",
+            ("failed" | "cancelled", _) => "platform_admin.personalization.next_recovery",
+            ("succeeded", _) => "platform_admin.personalization.next_ready",
+            _ => "platform_admin.personalization.next_unknown",
+        }
+    };
     let prompt_tokens = job
         .prompt_tokens
         .map(|value| value.to_string())
@@ -1776,22 +1787,33 @@ fn PersonalizationJobCard(
                     {format!("{}: {}", t("platform_admin.personalization.previous_execution", locale), previous)}
                 }
             }
-            dl { class: "mt-3 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 xl:grid-cols-4",
-                CompactField {
-                    label: t("platform_admin.personalization.created_at", locale),
-                    value: job.created_at.clone(),
+            section { class: "mt-4 rounded-lg border border-gray-200 p-3 text-sm dark:border-gray-700",
+                p { class: "font-medium", {t("platform_admin.personalization.next_action", locale)} }
+                p { class: "mt-1", "data-testid": "admin-job-next-action", {t(next_action_key, locale)} }
+                h4 { class: "mt-4 font-medium", {t("platform_admin.personalization.execution_timeline", locale)} }
+                ol { class: "mt-2 space-y-2", "data-testid": "admin-job-timeline",
+                    for (label, timestamp) in [
+                        ("platform_admin.personalization.created_at", Some(job.created_at.as_str())),
+                        ("platform_admin.personalization.started_at", job.started_at.as_deref()),
+                        ("platform_admin.personalization.heartbeat_at", job.heartbeat_at.as_deref()),
+                        ("platform_admin.personalization.completed_at", job.completed_at.as_deref()),
+                    ] {
+                        li { class: "flex flex-wrap items-baseline justify-between gap-2 border-b border-gray-200 pb-2 dark:border-gray-700",
+                            span { {t(label, locale)} }
+                            if let Some(timestamp) = timestamp {
+                                bdi { class: "break-all", "data-recorded-at": "{timestamp}",
+                                    {format_product_datetime_text(timestamp, locale)}
+                                }
+                            } else {
+                                span { class: "text-sm", {t("platform_admin.personalization.gateway_unknown", locale)} }
+                            }
+                        }
+                    }
                 }
-                CompactField {
-                    label: t("platform_admin.personalization.started_at", locale),
-                    value: job.started_at.clone().unwrap_or_else(|| "—".to_string()),
-                }
-                CompactField {
-                    label: t("platform_admin.personalization.completed_at", locale),
-                    value: job.completed_at.clone().unwrap_or_else(|| "—".to_string()),
-                }
-                CompactField {
-                    label: t("platform_admin.personalization.heartbeat_at", locale),
-                    value: job.heartbeat_at.clone().unwrap_or_else(|| "—".to_string()),
+                details { class: "mt-3",
+                    summary { class: "min-h-[44px] cursor-pointer font-medium", {t("platform_admin.personalization.diagnostic_job_id", locale)} }
+                    p { class: "break-all", "data-testid": "admin-job-reference", bdi { "{job.job_id}" } }
+                    CopyDiagnosticReference { reference: job.job_id.clone(), job_reference: true }
                 }
             }
 
@@ -1891,7 +1913,7 @@ fn PersonalizationJobCard(
 }
 
 #[component]
-fn CopyDiagnosticReference(reference: String) -> Element {
+fn CopyDiagnosticReference(reference: String, #[props(default)] job_reference: bool) -> Element {
     let locale = use_locale().current();
     let mut outcome = use_signal(|| None::<bool>);
     rsx! {
@@ -1924,11 +1946,11 @@ fn CopyDiagnosticReference(reference: String) -> Element {
                     outcome.set(Some(false));
                 }
             },
-            {t("platform_admin.personalization.copy_reference", locale)}
+            {t(if job_reference { "platform_admin.personalization.copy_job_reference" } else { "platform_admin.personalization.copy_reference" }, locale)}
         }
         if let Some(copied) = outcome() {
             p { role: "status", class: "mt-1 text-xs",
-                {t(if copied { "platform_admin.personalization.reference_copied" } else { "platform_admin.personalization.reference_copy_failed" }, locale)}
+                {t(match (job_reference, copied) { (true, true) => "platform_admin.personalization.job_reference_copied", (true, false) => "platform_admin.personalization.job_reference_copy_failed", (false, true) => "platform_admin.personalization.reference_copied", (false, false) => "platform_admin.personalization.reference_copy_failed" }, locale)}
             }
         }
     }

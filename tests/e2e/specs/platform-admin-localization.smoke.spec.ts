@@ -626,7 +626,11 @@ for (const scenario of [
     await detailsToggle.focus();
     await detailsToggle.press('Enter');
     await expect(detailsToggle).toHaveAttribute('aria-expanded', 'true');
-    await expect(failedJob).toContainText(copy.queuedAt);
+    const timeline = failedJob.getByTestId('admin-job-timeline');
+    await expect(timeline.getByRole('listitem')).toHaveCount(4);
+    await expect(timeline).toContainText(copy.queuedAt);
+    await expect(timeline.locator('[data-recorded-at]').first()).toHaveAttribute('data-recorded-at', /\d{4}-\d{2}-\d{2}/);
+    await expect(failedJob.getByTestId('admin-job-next-action')).toContainText(/Review the diagnostics|جزئیات خطا را بررسی کنید/);
     await expect(failedJob).toContainText(copy.failure);
     const diagnostics = failedJob.locator('details').filter({ has: page.locator('summary').filter({ hasText: /Technical diagnostic details|جزئیات فنی خطا/ }) });
     await expect(diagnostics).toBeVisible();
@@ -826,6 +830,14 @@ for (const locale of ['en', 'fa'] as const) {
       await expect(history).toContainText(/Assignment personalization chat|گفت‌وگوی شخصی‌سازی تکلیف/);
       await expect(page.getByText(/Last validated provider response|آخرین پاسخ معتبر ارائه‌دهنده/)).toBeVisible();
       await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+      const referenceDisclosure = card.locator('details').filter({ has: card.getByTestId('admin-job-reference') });
+      await referenceDisclosure.locator('summary').click();
+      const jobReference = await card.getByTestId('admin-job-reference').innerText();
+      expect(jobReference).toMatch(/^[0-9a-f-]{36}$/);
+      await referenceDisclosure.getByRole('button', { name: /Copy job reference|کپی شناسه پیگیری کار/ }).focus();
+      await referenceDisclosure.getByRole('button', { name: /Copy job reference|کپی شناسه پیگیری کار/ }).press('Enter');
+      await expect(referenceDisclosure.getByRole('status')).toHaveText(/Job reference copied|شناسه پیگیری کار کپی شد/);
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(jobReference);
       await observed.getByRole('button', { name: /Copy request reference|کپی شناسه پیگیری درخواست/ }).click();
       await expect(observed.getByRole('status')).toHaveText(/Request reference copied|شناسه پیگیری درخواست کپی شد/);
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(requestId);

@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { test, expect, type Page, type Locator } from '@playwright/test';
 import { enforceOfflineAllowlist, assertNoUnexpectedOrigins } from '../fixtures/network-policy';
-import { watchConsole, assertNoConsoleErrors } from '../fixtures/console-guard';
+import { watchConsole, assertNoConsoleErrors, allowHttpResponse } from '../fixtures/console-guard';
 import { expectSidebarRole } from '../fixtures/dashboard-sidebar';
 
 const PASSWORD = 'e2e-password';
@@ -529,10 +529,12 @@ for (const scenario of [
     // until the request settles, including the failure path.
     let releaseRetry!: () => void;
     const heldRetry = new Promise<void>((resolve) => { releaseRetry = resolve; });
-    const retryPattern = '**/admin/personalization/retry-failed-scope*';
+    const retryPath = '/api/admin/personalization/retry-failed-scope';
+    const retryPattern = (url: URL) => url.pathname === retryPath;
+    allowHttpResponse(retryPath, 409);
     await page.route(retryPattern, async (route) => {
       await heldRetry;
-      await route.abort('failed');
+      await route.fulfill({ status: 409, contentType: 'text/plain', body: 'Synthetic recovery conflict' });
     });
     try {
       await schoolCard.getByRole('button', { name: copy.retryFailedScope, exact: true }).click();

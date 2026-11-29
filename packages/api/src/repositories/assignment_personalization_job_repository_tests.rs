@@ -1361,6 +1361,39 @@ async fn platform_admin_scope_summaries_and_bulk_retry_are_exact_and_bounded() {
     .await
     .expect("mark fixture jobs failed");
 
+    let preview = run_as(
+        fixture.pool.as_ref(),
+        actor(platform_admin, "PlatformAdmin", fixture.school_id),
+        repository.preview_recovery_for_platform_admin(
+            platform_admin,
+            None,
+            Some(fixture.school_id),
+            Some(fixture.teacher_user),
+            Some(fixture.assignment_id),
+            false,
+        ),
+    )
+    .await
+    .expect("preview original settings retry");
+    assert_eq!(preview.iter().map(|group| group.count).sum::<i64>(), 2);
+    let denied = run_as(
+        fixture.pool.as_ref(),
+        actor(fixture.teacher_user, "Teacher", fixture.school_id),
+        repository.preview_recovery_for_platform_admin(
+            fixture.teacher_user,
+            None,
+            Some(fixture.school_id),
+            Some(fixture.teacher_user),
+            Some(fixture.assignment_id),
+            false,
+        ),
+    )
+    .await;
+    assert!(
+        denied.is_err(),
+        "teacher must not access admin recovery preview"
+    );
+
     let retried = run_as(
         fixture.pool.as_ref(),
         actor(platform_admin, "PlatformAdmin", fixture.school_id),
@@ -1446,6 +1479,21 @@ async fn admin_regeneration_snapshots_current_policy_without_mutating_old_failed
     .await
     .expect("persist new GapGPT school policy");
 
+    let preview = run_as(
+        fixture.pool.as_ref(),
+        actor(admin, "PlatformAdmin", fixture.school_id),
+        jobs.preview_recovery_for_platform_admin(admin, Some(original_id), None, None, None, true),
+    )
+    .await
+    .expect("preview regeneration from current saved policy");
+    assert_eq!(preview.len(), 1);
+    assert_eq!(preview[0].count, 1);
+    assert_eq!(
+        preview[0].original_profile,
+        original.get::<String, _>("llm_profile_id")
+    );
+    assert_eq!(preview[0].current_profile, "deepseek-v41-flash-v1");
+
     let regenerated = run_as(
         fixture.pool.as_ref(),
         actor(admin, "PlatformAdmin", fixture.school_id),
@@ -1481,6 +1529,15 @@ async fn admin_regeneration_snapshots_current_policy_without_mutating_old_failed
     assert_eq!(current_summary.queued, 2);
     assert_eq!(current_summary.failed, 0);
     assert_eq!(current_summary.latest_failed_job_id, None);
+
+    let superseded_preview = run_as(
+        fixture.pool.as_ref(),
+        actor(admin, "PlatformAdmin", fixture.school_id),
+        jobs.preview_recovery_for_platform_admin(admin, Some(original_id), None, None, None, true),
+    )
+    .await
+    .expect("superseded history is readable but not recoverable");
+    assert!(superseded_preview.is_empty());
 
     let admin_summaries = run_as(
         fixture.pool.as_ref(),

@@ -139,6 +139,21 @@ pub struct AdminPersonalizationScopeSummary {
     pub historical: i64,
 }
 
+/// Read-only, bounded recovery preview; no prompts, credentials or student data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminPersonalizationRecoveryGroup {
+    pub count: i64,
+    pub original_profile: String,
+    pub original_model: String,
+    pub original_scope: String,
+    pub original_version: i32,
+    pub original_delivery: String,
+    pub current_profile: String,
+    pub current_scope: String,
+    pub current_version: i32,
+    pub current_delivery: String,
+}
+
 /// Fixed projection: never serialize the lease or arbitrary database metadata.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 pub struct AdminGatewayFailureRecord {
@@ -285,6 +300,152 @@ impl AssignmentPersonalizationJobRepository {
                     cancelled: row.try_get("cancelled")?,
                     total: row.try_get("total")?,
                     historical: row.try_get("historical")?,
+                })
+            })
+            .collect()
+    }
+
+    /// Read the same bounded, ordered candidates as the existing admin recovery
+    /// functions. The mutation still rechecks authorization, policy and locks;
+    /// this preview is a point-in-time read, never a reservation or a mutation.
+    pub async fn preview_recovery_for_platform_admin(
+        &self,
+        actor_id: Uuid,
+        job_id: Option<Uuid>,
+        school_id: Option<Uuid>,
+        teacher_user_id: Option<Uuid>,
+        assignment_id: Option<Uuid>,
+        regenerate: bool,
+    ) -> RepositoryResult<Vec<AdminPersonalizationRecoveryGroup>> {
+        self.require_platform_admin(actor_id).await?;
+        if (regenerate && job_id.is_none() && school_id.is_none())
+            || (job_id.is_some()
+                && (school_id.is_some() || teacher_user_id.is_some() || assignment_id.is_some()))
+            || (teacher_user_id.is_some() && school_id.is_none())
+            || (assignment_id.is_some() && teacher_user_id.is_none())
+        {
+            return Err(RepositoryError::Validation(
+                "Explicit and consistent recovery scope required".to_string(),
+            ));
+        }
+
+        let active = sqlx::query_scalar::<_, bool>(
+            r#"
+            SELECT NOT COALESCE(public.get_elevated_operation(), FALSE)
+               AND EXISTS (
+                   SELECT 1 FROM public.users actor
+                   JOIN public.roles role ON role.id = actor.role_id
+                   WHERE actor.id = $1
+                     AND actor.is_active
+                     AND role.name::text = 'PlatformAdmin'
+               )
+            "#,
+        )
+        .bind(actor_id)
+        .fetch_one(&*self.base.pool())
+        .await?;
+        if !active {
+            return Err(RepositoryError::Unauthorized);
+        }
+
+        let rows = sqlx::query(
+            r#"
+            WITH candidates AS (
+                SELECT job.llm_profile_id AS original_profile,
+                       job.model_name AS original_model,
+                       job.policy_scope AS original_scope,
+                       job.policy_version AS original_version,
+                       job.delivery_policy AS original_delivery,
+                       effective.llm_profile_id AS current_profile,
+                       effective.policy_scope AS current_scope,
+                       effective.policy_version AS current_version,
+                       effective.delivery_policy AS current_delivery
+                FROM public.assignment_personalization_jobs job
+                JOIN public.assignments assignment ON assignment.id = job.assignment_id
+                JOIN public.custom_assignments custom_assignment
+                  ON custom_assignment.assignment_id = job.assignment_id
+                 AND custom_assignment.student_id = job.student_id
+                CROSS JOIN LATERAL public.resolve_assignment_personalization_policy_v2(
+                    job.school_id, job.requested_by
+                ) effective
+                WHERE job.status IN ('failed', 'cancelled')
+                  AND assignment.status = 'Published'::assignment_status
+                  AND custom_assignment.prompt_ctx IS NULL
+                  AND effective.enabled AND NOT effective.paused
+                  AND ($1::uuid IS NULL OR job.id = $1)
+                  AND ($2::uuid IS NULL OR job.school_id = $2)
+                  AND ($3::uuid IS NULL OR job.requested_by = $3)
+                  AND ($4::uuid IS NULL OR job.assignment_id = $4)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM public.assignment_personalization_jobs newer
+                      WHERE newer.assignment_id = job.assignment_id
+                        AND newer.student_id = job.student_id
+                        AND newer.profile_name = job.profile_name
+                        AND newer.profile_version = job.profile_version
+                        AND newer.execution_generation > job.execution_generation
+                  )
+                  -- Regeneration additionally revalidates active teaching and
+                  -- enrollment relationships, exactly as the existing mutation.
+                  AND (NOT $5::boolean OR EXISTS (
+                      SELECT 1
+                      FROM public.teachers teacher
+                      JOIN public.users teacher_user ON teacher_user.id = teacher.user_id
+                      JOIN public.roles teacher_role ON teacher_role.id = teacher_user.role_id
+                      JOIN public.class_sections class_section ON class_section.id = job.class_section_id
+                          AND class_section.id = assignment.class_section_id
+                          AND class_section.school_id = job.school_id
+                      JOIN public.teaching_assignments teaching_assignment
+                        ON teaching_assignment.teacher_id = teacher.id
+                       AND teaching_assignment.class_section_id = assignment.class_section_id
+                      JOIN public.students student ON student.id = job.student_id
+                          AND student.school_id = job.school_id
+                      JOIN public.users student_user ON student_user.id = student.user_id
+                          AND student_user.school_id = job.school_id
+                      JOIN public.enrollments enrollment
+                        ON enrollment.student_id = student.id
+                       AND enrollment.class_section_id = assignment.class_section_id
+                      WHERE teacher.user_id = job.requested_by
+                        AND teacher.id = assignment.teacher_id
+                        AND teacher.school_id = job.school_id
+                        AND teacher_user.is_active AND student_user.is_active
+                        AND teacher_role.name::text = 'Teacher'
+                  ))
+                ORDER BY job.created_at, job.id
+                LIMIT CASE WHEN $1::uuid IS NULL THEN 100 ELSE 1 END
+            )
+            SELECT original_profile, original_model, original_scope, original_version,
+                   original_delivery, current_profile, current_scope, current_version,
+                   current_delivery, COUNT(*) AS count
+            FROM candidates
+            GROUP BY original_profile, original_model, original_scope, original_version,
+                     original_delivery, current_profile, current_scope, current_version,
+                     current_delivery
+            ORDER BY original_profile, original_model, original_scope, original_version,
+                     original_delivery, current_profile, current_scope, current_version,
+                     current_delivery
+            "#,
+        )
+        .bind(job_id)
+        .bind(school_id)
+        .bind(teacher_user_id)
+        .bind(assignment_id)
+        .bind(regenerate)
+        .fetch_all(&*self.base.pool())
+        .await?;
+
+        rows.into_iter()
+            .map(|row| {
+                Ok(AdminPersonalizationRecoveryGroup {
+                    count: row.try_get("count")?,
+                    original_profile: row.try_get("original_profile")?,
+                    original_model: row.try_get("original_model")?,
+                    original_scope: row.try_get("original_scope")?,
+                    original_version: row.try_get("original_version")?,
+                    original_delivery: row.try_get("original_delivery")?,
+                    current_profile: row.try_get("current_profile")?,
+                    current_scope: row.try_get("current_scope")?,
+                    current_version: row.try_get("current_version")?,
+                    current_delivery: row.try_get("current_delivery")?,
                 })
             })
             .collect()

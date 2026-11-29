@@ -1,12 +1,14 @@
 use crate::i18n::{platform_admin_translation, use_locale, Locale};
 use crate::views::role_based::components::DashboardSection;
 use api::server_functions::admin_personalization_functions::{
-    get_admin_personalization_overview, list_admin_personalization_teachers,
+    get_admin_personalization_overview, get_admin_personalization_recovery_preview,
+    list_admin_personalization_teachers,
     regenerate_admin_personalization_job_with_current_policy,
     regenerate_admin_personalization_with_current_policy, retry_admin_personalization_failed_scope,
     retry_admin_personalization_job, set_admin_school_personalization_policy,
     set_admin_teacher_personalization_policy, AdminPersonalizationJobDto,
-    AdminPersonalizationMethodDto, AdminPersonalizationScopeSummaryDto,
+    AdminPersonalizationMethodDto, AdminPersonalizationRecoveryPreviewRequest,
+    AdminPersonalizationScopeSummaryDto,
     AdminSchoolPersonalizationPolicyDto, AdminTeacherPersonalizationPolicyDto,
     RetryAdminPersonalizationScopeRequest, SetAdminSchoolPersonalizationPolicyRequest,
     SetAdminTeacherPersonalizationPolicyRequest,
@@ -202,6 +204,18 @@ impl RecoveryTarget {
         }
     }
 
+    fn preview_request(&self, regenerate: bool) -> AdminPersonalizationRecoveryPreviewRequest {
+        AdminPersonalizationRecoveryPreviewRequest {
+            job_id: self.job_id.clone(),
+            scope: if self.job_id.is_some() {
+                RetryAdminPersonalizationScopeRequest::default()
+            } else {
+                self.scope()
+            },
+            regenerate,
+        }
+    }
+
     fn confirmation_key(&self, regenerate: bool) -> String {
         if regenerate {
             regeneration_confirmation_key(
@@ -249,12 +263,16 @@ fn RecoveryPanel(
     let busy = use_context::<Signal<bool>>();
     let mut confirmation = use_context::<Signal<Option<String>>>();
     let mut mode = use_signal(String::new);
-    let mut school = use_signal(String::new);
+    let mut school = use_signal(|| "__choose__".to_string());
     let mut teacher = use_signal(String::new);
     let mut assignment = use_signal(String::new);
     let mut selected_job = use_signal(String::new);
 
-    let school_id = nonempty_id(school());
+    let school_id = if school() == "__choose__" {
+        None
+    } else {
+        nonempty_id(school())
+    };
     let teacher_id = nonempty_id(teacher());
     let assignment_id = nonempty_id(assignment());
     // Use exact summary scopes, not the bounded recent-job list, to enumerate
@@ -318,7 +336,7 @@ fn RecoveryPanel(
                     j.llm_profile_id, j.policy_scope, j.policy_version, j.model_name
                 )),
             }),
-        "scope" => scope_summary(
+        "scope" if school() != "__choose__" => scope_summary(
             &summaries,
             school_id.as_deref(),
             teacher_id.as_deref(),
@@ -418,6 +436,7 @@ fn RecoveryPanel(
                                 teacher.set(String::new());
                                 assignment.set(String::new());
                             },
+                            option { value: "__choose__", {t("platform_admin.personalization.recovery_choose", locale)} }
                             option { value: "", {t("platform_admin.personalization.retry_scope_all_schools", locale)} }
                             for item in schools.iter() {
                                 option { key: "{item.school_id}", value: "{item.school_id}", "{item.school_name}" }
@@ -540,6 +559,16 @@ fn RecoveryConfirmation(target: RecoveryTarget, regenerate: bool) -> Element {
     let mut confirmation = use_context::<Signal<Option<String>>>();
     let mut recovery_request = use_context::<Signal<Option<RecoveryRequest>>>();
     let key = target.confirmation_key(regenerate);
+    let request = target.preview_request(regenerate);
+    let mut preview = use_resource(move || {
+        let request = request.clone();
+        async move { get_admin_personalization_recovery_preview(request).await }
+    });
+    let can_confirm = preview.read().as_ref().is_some_and(|result| {
+        result
+            .as_ref()
+            .is_ok_and(|data| data.count > 0 && data.gateway_ready)
+    });
     let confirm_label = if regenerate {
         "platform_admin.personalization.regenerate_confirm_label"
     } else {
@@ -568,10 +597,50 @@ fn RecoveryConfirmation(target: RecoveryTarget, regenerate: bool) -> Element {
                     {t("platform_admin.personalization.retry_scope_confirm", locale)}
                 }
             }
-            p { class: "mt-2",
-                {t("platform_admin.personalization.recovery_candidates", locale)}
-                ": "
-                bdi { "{target.candidates.min(100)}" }
+            match preview.read().as_ref() {
+                None => rsx! {
+                    p { role: "status", class: "mt-2", {t("platform_admin.personalization.loading", locale)} }
+                },
+                Some(Err(_)) => rsx! {
+                    p { role: "alert", class: "mt-2", {t("platform_admin.personalization.recovery_preview_error", locale)} }
+                    button { r#type: "button", class: "et-ui-button et-ui-button--secondary et-ui-button--lg",
+                        onclick: move |_| preview.restart(),
+                        {t("platform_admin.personalization.refresh", locale)}
+                    }
+                },
+                Some(Ok(data)) => rsx! {
+                    div { class: "mt-3 space-y-2", "data-testid": "admin-recovery-preview",
+                        p { class: "font-semibold",
+                            {t("platform_admin.personalization.recovery_eligible", locale)}
+                            ": "
+                            bdi { "data-testid": "admin-recovery-preview-count", "{data.count}" }
+                        }
+                        if data.count == 0 {
+                            p { {t("platform_admin.personalization.recovery_no_eligible", locale)} }
+                        }
+                        if !data.gateway_ready {
+                            p { role: "alert", {t("platform_admin.personalization.recovery_gateway_unavailable", locale)} }
+                        }
+                        for (index, group) in data.groups.iter().enumerate() {
+                            div { key: "{index}", class: "rounded border border-gray-300 p-2 dark:border-gray-700",
+                                p { class: "font-medium", {t("platform_admin.personalization.recovery_original_policy", locale)} " · " bdi { "{group.count}" } }
+                                p { class: "break-words",
+                                    bdi { "{group.original_profile} · {group.original_model} · {group.original_scope} v{group.original_version}" }
+                                    " · "
+                                    {delivery_label(&group.original_delivery, locale)}
+                                }
+                                if regenerate {
+                                    p { class: "mt-2 font-medium", {t("platform_admin.personalization.recovery_current_policy", locale)} }
+                                    p { class: "break-words",
+                                        bdi { "{group.current_profile} · {group.current_model.as_deref().unwrap_or("—")} · {group.current_scope} v{group.current_version}" }
+                                        " · "
+                                        {delivery_label(&group.current_delivery, locale)}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
             }
             p { class: "mt-2", {t("platform_admin.personalization.recovery_cost", locale)} }
             div { class: "mt-3 flex flex-wrap gap-2",
@@ -583,9 +652,15 @@ fn RecoveryConfirmation(target: RecoveryTarget, regenerate: bool) -> Element {
                 }
                 button { r#type: "button",
                     class: "et-ui-button et-ui-button--primary et-ui-button--lg",
-                    disabled: busy(),
+                    disabled: busy() || !can_confirm,
                     onclick: move |_| {
                         if busy() || confirmation().as_deref() != Some(key.as_str()) {
+                            return;
+                        }
+                        let eligible = preview.read().as_ref().is_some_and(|result| {
+                            result.as_ref().is_ok_and(|data| data.count > 0 && data.gateway_ready)
+                        });
+                        if !eligible {
                             return;
                         }
                         busy.set(true);
@@ -681,9 +756,7 @@ pub fn PlatformPersonalizationSection() -> Element {
                         .map(|()| 1)
                 }
             };
-            if result.is_ok()
-                && active_confirmation().as_deref() == Some(request.confirmation_key.as_str())
-            {
+            if active_confirmation().as_deref() == Some(request.confirmation_key.as_str()) {
                 active_confirmation.set(None);
             }
             recovery_outcome.set(Some(RecoveryOutcome {

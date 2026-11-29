@@ -518,6 +518,7 @@ for (const scenario of [
     const originalConfirmation = recovery.getByRole('alertdialog');
     await expect(originalConfirmation).toBeVisible();
     await expect(originalConfirmation).toContainText(/original saved settings|تنظیمات ذخیره‌شده قبلی/);
+    await expect(originalConfirmation.getByTestId('admin-recovery-preview-count')).toHaveText(/^[1-9][0-9]*$/);
     await originalConfirmation.getByRole('button', { name: copy.cancel, exact: true }).click();
     await expect(originalConfirmation).toHaveCount(0);
     expect(retryRequests).toHaveLength(0);
@@ -558,12 +559,13 @@ for (const scenario of [
     }
     await expect(regenerate).toBeEnabled();
     await expect(page.getByTestId('admin-recovery-result')).toHaveAttribute('role', 'alert');
-    await originalConfirmation.getByRole('button', { name: copy.cancel, exact: true }).click();
+    await expect(originalConfirmation).toHaveCount(0);
 
     await regenerate.click();
     const confirmation = recovery.getByRole('alertdialog');
     await expect(confirmation).toBeVisible();
     await expect(confirmation).toContainText(/new jobs|کارهای جدید/);
+    await expect(confirmation.getByTestId('admin-recovery-preview')).toBeVisible();
     await confirmation.getByRole('button', { name: copy.cancel }).click();
     await expect(confirmation).toHaveCount(0);
     await schoolCard.getByRole('button', { name: copy.manageTeachers, exact: true }).click();

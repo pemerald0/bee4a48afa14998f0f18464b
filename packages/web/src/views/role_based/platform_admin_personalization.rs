@@ -150,7 +150,7 @@ fn ScopeRetryButton(
     on_retried: EventHandler<u64>,
 ) -> Element {
     let locale = use_locale().current();
-    let mut busy = use_signal(|| false);
+    let mut busy = use_context::<Signal<bool>>();
     let mut error = use_signal(|| false);
     let mut active_confirmation = use_context::<Signal<Option<String>>>();
     let scope_key = original_retry_confirmation_key(
@@ -329,7 +329,8 @@ fn CurrentPolicyRetryButton(
         &confirmation_owner,
     );
     let scope_for_open = scope_key.clone();
-    let mut busy = use_signal(|| false);
+    let scope_for_confirm = scope_key.clone();
+    let mut busy = use_context::<Signal<bool>>();
     let mut error = use_signal(|| false);
 
     if job_id.is_none() && school_id.is_none() {
@@ -341,9 +342,13 @@ fn CurrentPolicyRetryButton(
         div { class: "mt-2",
             button {
                 r#type: "button",
-                class: "rounded-lg border border-blue-400 px-3 py-2 text-sm font-semibold text-blue-800 disabled:opacity-50 dark:text-blue-300",
+                class: "min-h-[44px] rounded-lg border border-blue-400 px-3 py-2 text-sm font-semibold text-blue-800 disabled:opacity-50 dark:text-blue-300",
                 disabled: busy(),
-                onclick: move |_| active_confirmation.set(Some(scope_for_open.clone())),
+                onclick: move |_| {
+                    if !busy() {
+                        active_confirmation.set(Some(scope_for_open.clone()));
+                    }
+                },
                 {t("platform_admin.personalization.regenerate_current", locale)}
             }
             if active_confirmation().as_deref() == Some(scope_key.as_str()) {
@@ -364,17 +369,19 @@ fn CurrentPolicyRetryButton(
                     div { class: "mt-3 flex flex-wrap gap-2",
                         button {
                             r#type: "button",
-                            class: "rounded border px-3 py-2",
+                            class: "min-h-[44px] rounded border px-3 py-2",
                             disabled: busy(),
                             onclick: move |_| active_confirmation.set(None),
                             {t("platform_admin.personalization.cancel", locale)}
                         }
                         button {
                             r#type: "button",
-                            class: "rounded bg-blue-700 px-3 py-2 font-semibold text-white disabled:opacity-50",
+                            class: "min-h-[44px] rounded bg-blue-700 px-3 py-2 font-semibold text-white disabled:opacity-50",
                             disabled: busy(),
                             onclick: move |_| {
-                                if busy() { return; }
+                                if busy() || active_confirmation().as_deref() != Some(scope_for_confirm.as_str()) {
+                                    return;
+                                }
                                 busy.set(true);
                                 error.set(false);
                                 let job = job_id.clone();
@@ -426,6 +433,10 @@ pub fn PlatformPersonalizationSection() -> Element {
     // The same scope can only have one pending new-execution confirmation.
     let active_confirmation = use_signal(|| None::<String>);
     use_context_provider(|| active_confirmation);
+    // All recovery intents share one section-owned single-flight lock. Policy
+    // saves retain their independent state; recovery cannot overlap recovery.
+    let recovery_pending = use_signal(|| false);
+    use_context_provider(|| recovery_pending);
     let mut selected_school = use_signal(|| None::<(String, String)>);
     // Explicit refresh generation makes the school-selection fetch deterministic.
     // Relying only on implicit resource dependency tracking can leave the resource
@@ -1013,7 +1024,8 @@ fn PersonalizationJobCard(
     on_retried: EventHandler,
 ) -> Element {
     let locale = use_locale().current();
-    let mut busy = use_signal(|| false);
+    let mut busy = use_context::<Signal<bool>>();
+    let mut active_confirmation = use_context::<Signal<Option<String>>>();
     let mut error = use_signal(|| false);
     let retryable = matches!(job.status.as_str(), "failed" | "cancelled");
     let regeneration_job_id = job.job_id.clone();
@@ -1196,12 +1208,13 @@ fn PersonalizationJobCard(
             if retryable {
                 button {
                     r#type: "button",
-                    class: "mt-4 rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold disabled:opacity-50 dark:border-gray-700",
+                    class: "mt-4 min-h-[44px] rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold disabled:opacity-50 dark:border-gray-700",
                     disabled: busy(),
                     onclick: move |_| {
                         if busy() {
                             return;
                         }
+                        active_confirmation.set(None);
                         busy.set(true);
                         error.set(false);
                         let job_id = job.job_id.clone();

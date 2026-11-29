@@ -93,6 +93,8 @@ pub struct AdminGatewayFailureDto {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AdminPersonalizationJobDto {
     pub job_id: String,
+    #[serde(default)]
+    pub is_current: bool,
     pub execution_generation: i32,
     pub supersedes_job_id: Option<String>,
     pub school_id: String,
@@ -389,6 +391,7 @@ fn teacher_dto(policy: TeacherPersonalizationPolicy) -> AdminTeacherPersonalizat
 fn job_dto(job: AdminPersonalizationJobRecord) -> AdminPersonalizationJobDto {
     AdminPersonalizationJobDto {
         job_id: job.job_id.to_string(),
+        is_current: job.is_current,
         execution_generation: job.execution_generation,
         supersedes_job_id: job.supersedes_job_id.map(|id| id.to_string()),
         school_id: job.school_id.to_string(),

@@ -1508,6 +1508,29 @@ async fn admin_regeneration_snapshots_current_policy_without_mutating_old_failed
         );
     }
 
+    let listed = run_as(
+        fixture.pool.as_ref(),
+        actor(admin, "PlatformAdmin", fixture.school_id),
+        jobs.list_for_platform_admin(admin, Some(fixture.school_id), None, 200),
+    )
+    .await
+    .expect("admin can inspect both generations");
+    assert!(
+        !listed
+            .iter()
+            .find(|job| job.job_id == original_id)
+            .unwrap()
+            .is_current
+    );
+    let regenerated_id = rows[1].get::<Uuid, _>("id");
+    assert!(
+        listed
+            .iter()
+            .find(|job| job.job_id == regenerated_id)
+            .unwrap()
+            .is_current
+    );
+
     // Student delivery must select the NEW queued generation rather than
     // silently returning the superseded historical failed DeepSeek job.
     let student_user_id: Uuid =

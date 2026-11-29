@@ -162,6 +162,7 @@ pub struct AdminGatewayFailureRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdminPersonalizationJobRecord {
     pub job_id: Uuid,
+    pub is_current: bool,
     pub execution_generation: i32,
     pub supersedes_job_id: Option<Uuid>,
     pub school_id: Uuid,
@@ -388,6 +389,14 @@ impl AssignmentPersonalizationJobRepository {
         let rows = sqlx::query(
             r#"
             SELECT listed.*, queue.execution_generation, queue.supersedes_job_id,
+                   NOT EXISTS (
+                       SELECT 1 FROM public.assignment_personalization_jobs newer
+                       WHERE newer.assignment_id = queue.assignment_id
+                         AND newer.student_id = queue.student_id
+                         AND newer.profile_name = queue.profile_name
+                         AND newer.profile_version = queue.profile_version
+                         AND newer.execution_generation > queue.execution_generation
+                   ) AS is_current,
                    COALESCE(history.records, '[]'::jsonb) AS gateway_failures
             FROM public.list_assignment_personalization_jobs_for_admin($1, $2, $3) AS listed
             JOIN public.assignment_personalization_jobs AS queue
@@ -430,6 +439,7 @@ impl AssignmentPersonalizationJobRepository {
             .map(|row| {
                 Ok(AdminPersonalizationJobRecord {
                     job_id: row.try_get("job_id")?,
+                    is_current: row.try_get("is_current")?,
                     execution_generation: row.try_get("execution_generation")?,
                     supersedes_job_id: row.try_get("supersedes_job_id")?,
                     school_id: row.try_get("school_id")?,

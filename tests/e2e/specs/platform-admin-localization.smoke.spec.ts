@@ -445,8 +445,8 @@ for (const scenario of [
             teacherPolicy: 'سیاست معلم',
             recentJobs: 'کارهای اخیر شخصی‌سازی',
             queueSummary: 'صف شخصی‌سازی',
-            retryFailedScope: 'تلاش دوباره خطاهای این محدوده',
-            regenerateCurrent: 'تلاش مجدد با تنظیمات فعلی هوش مصنوعی',
+            retryFailedScope: 'تلاش مجدد با تنظیمات قبلی',
+            regenerateCurrent: 'اجرای مجدد با تنظیمات فعلی',
             cancel: 'انصراف',
             statusLabel: 'وضعیت',
             running: 'در حال اجرا',
@@ -468,8 +468,8 @@ for (const scenario of [
             teacherPolicy: 'Teacher policy',
             recentJobs: 'Recent personalization jobs',
             queueSummary: 'Personalization queue',
-            retryFailedScope: 'Retry failed in this scope',
-            regenerateCurrent: 'Retry with current AI settings',
+            retryFailedScope: 'Retry original settings',
+            regenerateCurrent: 'Regenerate with current settings',
             cancel: 'Cancel',
             statusLabel: 'Status',
             running: 'Running',
@@ -484,7 +484,9 @@ for (const scenario of [
     await expect(page.getByText(copy.title, { exact: true })).toBeVisible();
     await expect(page.getByText(copy.capability, { exact: true })).toBeVisible();
     await expect(page.getByText(copy.queueSummary, { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: copy.retryFailedScope, exact: true }).first()).toBeVisible();
+    const recovery = page.getByTestId('admin-recovery-panel');
+    await expect(recovery).toBeVisible();
+    await expect(recovery.getByTestId('admin-recovery-actions')).toHaveCount(0);
     await expect(page.getByText(copy.schoolPolicy, { exact: true })).toBeVisible();
 
     const schoolCard = page.locator('article').filter({
@@ -500,7 +502,11 @@ for (const scenario of [
     await expect(schoolCard.getByRole('button', { name: copy.savePolicy, exact: true })).toBeVisible();
     await expect(specializationInstructions).toHaveValue(copy.specializationExample);
     await expect(page.getByRole('status')).toContainText(/v[0-9]+/);
-    await expect(schoolCard.getByRole('button', { name: copy.retryFailedScope, exact: true })).toBeVisible();
+    await expect(schoolCard.getByRole('button', { name: copy.retryFailedScope, exact: true })).toHaveCount(0);
+    await recovery.getByTestId('admin-recovery-context').selectOption('scope');
+    await recovery.getByTestId('admin-recovery-school').selectOption(SCHOOL_A_ID);
+    await expect(recovery.getByTestId('admin-recovery-target')).toContainText('E2E School A');
+    await expect(recovery.getByTestId('admin-recovery-actions').getByRole('button')).toHaveCount(2);
     // Original-snapshot batch retry must not mutate on open or cancel.
     const retryRequests: string[] = [];
     page.on('request', (request) => {
@@ -508,8 +514,8 @@ for (const scenario of [
         retryRequests.push(request.url());
       }
     });
-    await schoolCard.getByRole('button', { name: copy.retryFailedScope, exact: true }).click();
-    const originalConfirmation = schoolCard.getByRole('alertdialog');
+    await recovery.getByRole('button', { name: copy.retryFailedScope, exact: true }).click();
+    const originalConfirmation = recovery.getByRole('alertdialog');
     await expect(originalConfirmation).toBeVisible();
     await expect(originalConfirmation).toContainText(/original saved settings|تنظیمات ذخیره‌شده قبلی/);
     await originalConfirmation.getByRole('button', { name: copy.cancel, exact: true }).click();
@@ -519,7 +525,7 @@ for (const scenario of [
     // New-policy regeneration is intentionally distinct from retrying the old
     // snapshotted provider. Explicit confirmation is required even for school
     // scope and dismissing it must be non-mutating.
-    const regenerate = schoolCard.getByRole('button', {
+    const regenerate = recovery.getByRole('button', {
       name: copy.regenerateCurrent, exact: true,
     });
     await expect(regenerate).toBeVisible();
@@ -537,13 +543,14 @@ for (const scenario of [
       await route.fulfill({ status: 409, contentType: 'text/plain', body: 'Synthetic recovery conflict' });
     });
     try {
-      await schoolCard.getByRole('button', { name: copy.retryFailedScope, exact: true }).click();
+      await recovery.getByRole('button', { name: copy.retryFailedScope, exact: true }).click();
       await originalConfirmation.getByRole('button', {
         name: /Confirm retry with original settings|تأیید تلاش مجدد با تنظیمات قبلی/,
       }).click();
       await expect.poll(() => retryRequests.length).toBe(1);
       await expect(regenerate).toBeDisabled();
-      await expect(page.getByRole('button', { name: copy.retryFailedScope, exact: true }).first()).toBeDisabled();
+      await expect(recovery.getByRole('button', { name: copy.retryFailedScope, exact: true })).toBeDisabled();
+      await expect(recovery.getByTestId('admin-recovery-school')).toBeDisabled();
       await expect(originalConfirmation.getByRole('button', { name: copy.cancel, exact: true })).toBeDisabled();
     } finally {
       releaseRetry();
@@ -554,7 +561,7 @@ for (const scenario of [
     await originalConfirmation.getByRole('button', { name: copy.cancel, exact: true }).click();
 
     await regenerate.click();
-    const confirmation = schoolCard.getByRole('alertdialog');
+    const confirmation = recovery.getByRole('alertdialog');
     await expect(confirmation).toBeVisible();
     await expect(confirmation).toContainText(/new jobs|کارهای جدید/);
     await confirmation.getByRole('button', { name: copy.cancel }).click();
@@ -569,7 +576,7 @@ for (const scenario of [
     });
     await expect(teacherCard).toBeVisible();
     await expect(teacherCard).toContainText('deepseek-chat-v1');
-    await expect(teacherCard.getByRole('button', { name: copy.retryFailedScope, exact: true })).toBeVisible();
+    await expect(teacherCard.getByRole('button', { name: copy.retryFailedScope, exact: true })).toHaveCount(0);
 
     await expect(page.getByText(copy.recentJobs, { exact: true })).toBeVisible();
     const failedJob = page.locator('article').filter({
@@ -584,7 +591,15 @@ for (const scenario of [
     await diagnostics.locator('summary').click();
     await expect(diagnostics).toContainText('gateway_unavailable');
     await expect(diagnostics).toContainText(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/);
-    await expect(failedJob.getByRole('button', { name: copy.retryFailedScope, exact: true })).toBeVisible();
+    await expect(failedJob.getByRole('button', { name: copy.retryFailedScope, exact: true })).toHaveCount(0);
+    await recovery.getByTestId('admin-recovery-context').selectOption('job');
+    const jobSelect = recovery.getByTestId('admin-recovery-job');
+    const failedOption = jobSelect.locator('option').filter({ hasText: 'E2E Personalization Unavailable' });
+    await jobSelect.selectOption(await failedOption.getAttribute('value') ?? '');
+    await expect(recovery.getByTestId('admin-recovery-actions').getByRole('button')).toHaveCount(2);
+    const runningOption = jobSelect.locator('option').filter({ hasText: 'E2E Personalization Running' });
+    await jobSelect.selectOption(await runningOption.getAttribute('value') ?? '');
+    await expect(recovery.getByTestId('admin-recovery-actions')).toHaveCount(0);
 
     const runningJob = page.locator('article').filter({
       has: page.getByText('E2E Personalization Running', { exact: true }),

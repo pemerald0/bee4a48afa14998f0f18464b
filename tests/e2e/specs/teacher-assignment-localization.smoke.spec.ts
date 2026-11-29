@@ -266,7 +266,13 @@ test('admin retry and offline worker completion clear teacher current failure @s
       await route.fulfill({response});
     }, {times:1});
     const retryResponse = page.waitForResponse(response => new URL(response.url()).pathname === retryPath);
-    await card.getByRole('button', {name:'Retry', exact:true}).click();
+    const recovery = page.getByTestId('admin-recovery-panel');
+    await recovery.getByTestId('admin-recovery-context').selectOption('job');
+    await recovery.getByTestId('admin-recovery-job').selectOption(job);
+    await recovery.getByRole('button', {name:'Retry original settings', exact:true}).click();
+    await recovery.getByRole('alertdialog').getByRole('button', {
+      name:'Confirm retry with original settings', exact:true,
+    }).click();
     expect((await retryResponse).ok()).toBeTruthy();
     expect(fixtureSql(`SELECT status FROM assignment_personalization_jobs WHERE id='${job}'`)).toBe('queued');
 

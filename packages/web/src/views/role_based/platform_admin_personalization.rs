@@ -182,116 +182,424 @@ fn QueueSummaryStrip(summary: Option<AdminPersonalizationScopeSummaryDto>) -> El
     }
 }
 
-#[component]
-fn ScopeRetryButton(
+#[derive(Clone, PartialEq)]
+struct RecoveryTarget {
     school_id: Option<String>,
     teacher_user_id: Option<String>,
     assignment_id: Option<String>,
-    // A recent job owns its own confirmation even when scopes match.
-    confirmation_owner: Option<String>,
+    job_id: Option<String>,
+    label: String,
+    candidates: i64,
+    original_policy: Option<String>,
+}
+
+impl RecoveryTarget {
+    fn scope(&self) -> RetryAdminPersonalizationScopeRequest {
+        RetryAdminPersonalizationScopeRequest {
+            school_id: self.school_id.clone(),
+            teacher_user_id: self.teacher_user_id.clone(),
+            assignment_id: self.assignment_id.clone(),
+        }
+    }
+
+    fn confirmation_key(&self, regenerate: bool) -> String {
+        if regenerate {
+            regeneration_confirmation_key(
+                &self.school_id,
+                &self.teacher_user_id,
+                &self.assignment_id,
+                &self.job_id,
+                &None,
+            )
+        } else {
+            original_retry_confirmation_key(
+                &self.school_id,
+                &self.teacher_user_id,
+                &self.assignment_id,
+                &self.job_id,
+            )
+        }
+    }
+
+    fn action(&self, regenerate: bool) -> RecoveryAction {
+        match (&self.job_id, regenerate) {
+            (Some(id), false) => RecoveryAction::OriginalJob(id.clone()),
+            (Some(id), true) => RecoveryAction::RegenerateJob(id.clone()),
+            (None, false) => RecoveryAction::OriginalScope(self.scope()),
+            (None, true) => RecoveryAction::RegenerateScope(self.scope()),
+        }
+    }
+}
+
+fn nonempty_id(value: String) -> Option<String> {
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
+}
+
+#[component]
+fn RecoveryPanel(
+    schools: Vec<AdminSchoolPersonalizationPolicyDto>,
+    summaries: Vec<AdminPersonalizationScopeSummaryDto>,
+    jobs: Vec<AdminPersonalizationJobDto>,
 ) -> Element {
     let locale = use_locale().current();
-    let mut busy = use_context::<Signal<bool>>();
-    let mut recovery_request = use_context::<Signal<Option<RecoveryRequest>>>();
-    let mut active_confirmation = use_context::<Signal<Option<String>>>();
-    let scope_key = original_retry_confirmation_key(
-        &school_id,
-        &teacher_user_id,
-        &assignment_id,
-        &confirmation_owner,
-    );
-    let scope_for_open = scope_key.clone();
-    let scope_for_confirm = scope_key.clone();
-    let school_id_for_old_retry = school_id.clone();
-    let teacher_id_for_old_retry = teacher_user_id.clone();
-    let assignment_id_for_old_retry = assignment_id.clone();
+    let busy = use_context::<Signal<bool>>();
+    let mut confirmation = use_context::<Signal<Option<String>>>();
+    let mut mode = use_signal(String::new);
+    let mut school = use_signal(String::new);
+    let mut teacher = use_signal(String::new);
+    let mut assignment = use_signal(String::new);
+    let mut selected_job = use_signal(String::new);
+
+    let school_id = nonempty_id(school());
+    let teacher_id = nonempty_id(teacher());
+    let assignment_id = nonempty_id(assignment());
+    // Use exact summary scopes, not the bounded recent-job list, to enumerate
+    // teacher and assignment IDs. Names are optional display hints only.
+    let teachers: Vec<_> = summaries
+        .iter()
+        .filter(|s| {
+            school_id.is_some()
+                && s.school_id == school_id
+                && s.teacher_user_id.is_some()
+                && s.assignment_id.is_none()
+        })
+        .filter_map(|s| s.teacher_user_id.clone())
+        .map(|id| {
+            let name = jobs
+                .iter()
+                .find(|j| {
+                    j.teacher_user_id == id
+                        && Some(j.school_id.as_str()) == school_id.as_deref()
+                })
+                .map(|j| j.teacher_name.clone())
+                .unwrap_or_else(|| id.clone());
+            (id, name)
+        })
+        .collect();
+    let assignments: Vec<_> = summaries
+        .iter()
+        .filter(|s| {
+            teacher_id.is_some()
+                && s.school_id == school_id
+                && s.teacher_user_id == teacher_id
+                && s.assignment_id.is_some()
+        })
+        .filter_map(|s| s.assignment_id.clone())
+        .map(|id| {
+            let name = jobs
+                .iter()
+                .find(|j| j.assignment_id == id)
+                .map(|j| j.assignment_title.clone())
+                .unwrap_or_else(|| id.clone());
+            (id, name)
+        })
+        .collect();
+
+    let target = match mode().as_str() {
+        "job" => jobs
+            .iter()
+            .find(|j| j.job_id == selected_job())
+            .map(|j| RecoveryTarget {
+                school_id: Some(j.school_id.clone()),
+                teacher_user_id: Some(j.teacher_user_id.clone()),
+                assignment_id: Some(j.assignment_id.clone()),
+                job_id: Some(j.job_id.clone()),
+                label: format!(
+                    "{} · {} · {} · {}",
+                    j.school_name, j.teacher_name, j.assignment_title, j.student_reference
+                ),
+                candidates: i64::from(j.is_current && matches!(j.status.as_str(), "failed" | "cancelled")),
+                original_policy: Some(format!(
+                    "{} · {} v{} · {}",
+                    j.llm_profile_id, j.policy_scope, j.policy_version, j.model_name
+                )),
+            }),
+        "scope" => scope_summary(
+            &summaries,
+            school_id.as_deref(),
+            teacher_id.as_deref(),
+            assignment_id.as_deref(),
+        )
+        .map(|s| {
+            let school_name = school_id
+                .as_ref()
+                .map(|id| {
+                    schools
+                        .iter()
+                        .find(|p| &p.school_id == id)
+                        .map(|p| p.school_name.clone())
+                        .unwrap_or_else(|| id.clone())
+                })
+                .unwrap_or_else(|| t("platform_admin.personalization.retry_scope_all_schools", locale));
+            let mut parts = vec![school_name];
+            if let Some(id) = &teacher_id {
+                parts.push(
+                    teachers
+                        .iter()
+                        .find(|(value, _)| value == id)
+                        .map(|(_, name)| name.clone())
+                        .unwrap_or_else(|| id.clone()),
+                );
+            }
+            if let Some(id) = &assignment_id {
+                parts.push(
+                    assignments
+                        .iter()
+                        .find(|(value, _)| value == id)
+                        .map(|(_, name)| name.clone())
+                        .unwrap_or_else(|| id.clone()),
+                );
+            }
+            RecoveryTarget {
+                school_id: school_id.clone(),
+                teacher_user_id: teacher_id.clone(),
+                assignment_id: assignment_id.clone(),
+                job_id: None,
+                label: parts.join(" · "),
+                candidates: s.failed + s.cancelled,
+                original_policy: None,
+            }
+        }),
+        _ => None,
+    };
 
     rsx! {
-        div {
-            button {
-                r#type: "button",
-                class: "min-h-[44px] rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold disabled:opacity-50 dark:border-gray-700",
-                disabled: busy(),
-                onclick: move |_| {
-                    if !busy() {
-                        active_confirmation.set(Some(scope_for_open.clone()));
-                    }
-                },
-                {t("platform_admin.personalization.retry_failed_scope", locale)}
+        section { class: "et-ui-card space-y-3 p-4", "data-testid": "admin-recovery-panel",
+            h3 { class: "text-lg font-semibold", {t("platform_admin.personalization.recovery_title", locale)} }
+            label { class: "block text-sm font-medium",
+                {t("platform_admin.personalization.recovery_context", locale)}
+                select { class: "mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-3 py-2 dark:border-gray-700 dark:bg-gray-900",
+                    "data-testid": "admin-recovery-context",
+                    value: "{mode}",
+                    disabled: busy(),
+                    onchange: move |event| {
+                        confirmation.set(None);
+                        mode.set(event.value());
+                    },
+                    option { value: "", {t("platform_admin.personalization.recovery_choose", locale)} }
+                    option { value: "job", {t("platform_admin.personalization.recovery_job", locale)} }
+                    option { value: "scope", {t("platform_admin.personalization.recovery_scope", locale)} }
+                }
             }
-            if active_confirmation().as_deref() == Some(scope_key.as_str()) {
-                div {
-                    class: "mt-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-gray-900 dark:bg-gray-900 dark:text-gray-100",
-                    role: "alertdialog",
-                    tabindex: "-1",
-                    "aria-label": t("platform_admin.personalization.retry_scope_confirm_label", locale),
-                    onmounted: move |element| async move {
-                        let _ = element.data().set_focus(true).await;
-                    },
-                    onkeydown: move |event| {
-                        if event.key() == Key::Escape && !busy() {
-                            event.stop_propagation();
-                            active_confirmation.set(None);
-                        }
-                    },
-                    p { {t("platform_admin.personalization.retry_scope_confirm", locale)} }
-                    if school_id.is_none() {
-                        p { class: "mt-2 font-semibold", {t("platform_admin.personalization.retry_scope_all_schools", locale)} }
-                    } else {
-                        dl { class: "mt-2 space-y-1",
-                            dt { {t("platform_admin.personalization.schools", locale)} }
-                            dd { class: "break-all", dir: "ltr", "{school_id.as_deref().unwrap_or_default()}" }
-                            if let Some(teacher) = teacher_user_id.as_ref() {
-                                dt { {t("platform_admin.personalization.teachers", locale)} }
-                                dd { class: "break-all", dir: "ltr", "{teacher}" }
-                            }
-                            if let Some(assignment) = assignment_id.as_ref() {
-                                dt { {t("platform_admin.personalization.retry_scope_assignment", locale)} }
-                                dd { class: "break-all", dir: "ltr", "{assignment}" }
+            if mode() == "job" {
+                label { class: "block text-sm font-medium",
+                    {t("platform_admin.personalization.recovery_job", locale)}
+                    select { class: "mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-3 py-2 dark:border-gray-700 dark:bg-gray-900",
+                        "data-testid": "admin-recovery-job",
+                        value: "{selected_job}",
+                        disabled: busy(),
+                        onchange: move |event| {
+                            confirmation.set(None);
+                            selected_job.set(event.value());
+                        },
+                        option { value: "", {t("platform_admin.personalization.recovery_choose", locale)} }
+                        for job in jobs.iter() {
+                            option { key: "{job.job_id}", value: "{job.job_id}",
+                                {format!("{} · {} · {} · {}", job.assignment_title, job.school_name, job.student_reference, stage_label(&job.status, locale))}
                             }
                         }
                     }
-                    div { class: "mt-3 flex flex-wrap gap-2",
-                        button {
-                            r#type: "button",
-                            class: "min-h-[44px] rounded border px-3 py-2",
+                }
+            } else if mode() == "scope" {
+                div { class: "grid grid-cols-1 gap-3 sm:grid-cols-3",
+                    label { class: "block min-w-0 text-sm font-medium",
+                        {t("platform_admin.personalization.schools", locale)}
+                        select { class: "mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-3 py-2 dark:border-gray-700 dark:bg-gray-900",
+                            "data-testid": "admin-recovery-school",
+                            value: "{school}",
                             disabled: busy(),
-                            onclick: move |_| active_confirmation.set(None),
-                            {t("platform_admin.personalization.cancel", locale)}
-                        }
-                        button {
-                            r#type: "button",
-                            class: "min-h-[44px] rounded bg-blue-700 px-3 py-2 font-semibold text-white disabled:opacity-50",
-                            disabled: busy(),
-                            onclick: move |_| {
-                                if busy() || active_confirmation().as_deref() != Some(scope_for_confirm.as_str()) {
-                                    return;
-                                }
-                                busy.set(true);
-                                recovery_request.set(Some(RecoveryRequest {
-                                    confirmation_key: scope_for_confirm.clone(),
-                                    action: RecoveryAction::OriginalScope(RetryAdminPersonalizationScopeRequest {
-                                        school_id: school_id_for_old_retry.clone(),
-                                        teacher_user_id: teacher_id_for_old_retry.clone(),
-                                        assignment_id: assignment_id_for_old_retry.clone(),
-                                    }),
-                                }));
+                            onchange: move |event| {
+                                confirmation.set(None);
+                                school.set(event.value());
+                                teacher.set(String::new());
+                                assignment.set(String::new());
                             },
-                            if busy() {
-                                {t("platform_admin.personalization.retrying", locale)}
-                            } else {
-                                {t("platform_admin.personalization.retry_scope_confirm_label", locale)}
+                            option { value: "", {t("platform_admin.personalization.retry_scope_all_schools", locale)} }
+                            for item in schools.iter() {
+                                option { key: "{item.school_id}", value: "{item.school_id}", "{item.school_name}" }
+                            }
+                        }
+                    }
+                    label { class: "block min-w-0 text-sm font-medium",
+                        {t("platform_admin.personalization.teachers", locale)}
+                        select { class: "mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-3 py-2 dark:border-gray-700 dark:bg-gray-900",
+                            "data-testid": "admin-recovery-teacher",
+                            value: "{teacher}",
+                            disabled: busy() || school_id.is_none(),
+                            onchange: move |event| {
+                                confirmation.set(None);
+                                teacher.set(event.value());
+                                assignment.set(String::new());
+                            },
+                            option { value: "", {t("platform_admin.personalization.recovery_all", locale)} }
+                            for (id, name) in teachers.iter() {
+                                option { key: "{id}", value: "{id}", "{name}" }
+                            }
+                        }
+                    }
+                    label { class: "block min-w-0 text-sm font-medium",
+                        {t("platform_admin.personalization.retry_scope_assignment", locale)}
+                        select { class: "mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-3 py-2 dark:border-gray-700 dark:bg-gray-900",
+                            "data-testid": "admin-recovery-assignment",
+                            value: "{assignment}",
+                            disabled: busy() || teacher_id.is_none(),
+                            onchange: move |event| {
+                                confirmation.set(None);
+                                assignment.set(event.value());
+                            },
+                            option { value: "", {t("platform_admin.personalization.recovery_all", locale)} }
+                            for (id, name) in assignments.iter() {
+                                option { key: "{id}", value: "{id}", "{name}" }
                             }
                         }
                     }
                 }
             }
-            CurrentPolicyRetryButton {
-                school_id: school_id.clone(),
-                teacher_user_id: teacher_user_id.clone(),
-                assignment_id: assignment_id.clone(),
-                job_id: None,
-                confirmation_owner,
+            if let Some(target) = target {
+                RecoveryActions { target }
+            } else if !mode().is_empty() {
+                p { class: "text-sm", {t("platform_admin.personalization.recovery_choose", locale)} }
+            }
+        }
+    }
+}
+
+#[component]
+fn RecoveryActions(target: RecoveryTarget) -> Element {
+    let locale = use_locale().current();
+    let busy = use_context::<Signal<bool>>();
+    let mut confirmation = use_context::<Signal<Option<String>>>();
+    let original_key = target.confirmation_key(false);
+    let regenerate_key = target.confirmation_key(true);
+    let original_open = original_key.clone();
+    let regenerate_open = regenerate_key.clone();
+    let allow_regeneration = target.job_id.is_some() || target.school_id.is_some();
+
+    rsx! {
+        div { class: "rounded-lg border border-gray-200 p-3 space-y-3 dark:border-gray-700",
+            p { class: "text-sm font-medium break-words", "data-testid": "admin-recovery-target",
+                bdi { "{target.label}" }
+            }
+            p { class: "text-sm",
+                {t("platform_admin.personalization.recovery_candidates", locale)}
+                ": "
+                bdi { "{target.candidates}" }
+            }
+            if let Some(policy) = target.original_policy.as_ref() {
+                p { class: "text-sm break-words",
+                    {t("platform_admin.personalization.profile", locale)}
+                    ": "
+                    bdi { "{policy}" }
+                }
+            }
+            if target.candidates > 0 {
+                div { class: "flex flex-wrap gap-2", "data-testid": "admin-recovery-actions",
+                    button { r#type: "button",
+                        class: "et-ui-button et-ui-button--primary et-ui-button--lg",
+                        disabled: busy(),
+                        onclick: move |_| {
+                            if !busy() {
+                                confirmation.set(Some(original_open.clone()));
+                            }
+                        },
+                        {t("platform_admin.personalization.recovery_original", locale)}
+                    }
+                    if allow_regeneration {
+                        button { r#type: "button",
+                            class: "et-ui-button et-ui-button--secondary et-ui-button--lg",
+                            disabled: busy(),
+                            onclick: move |_| {
+                                if !busy() {
+                                    confirmation.set(Some(regenerate_open.clone()));
+                                }
+                            },
+                            {t("platform_admin.personalization.regenerate_current", locale)}
+                        }
+                    }
+                }
+                if confirmation().as_deref() == Some(original_key.as_str()) {
+                    RecoveryConfirmation { key: "{original_key}", target: target.clone(), regenerate: false }
+                } else if allow_regeneration && confirmation().as_deref() == Some(regenerate_key.as_str()) {
+                    RecoveryConfirmation { key: "{regenerate_key}", target: target.clone(), regenerate: true }
+                }
+            } else {
+                p { class: "text-sm", {t("platform_admin.personalization.recovery_no_candidates", locale)} }
+            }
+        }
+    }
+}
+
+#[component]
+fn RecoveryConfirmation(target: RecoveryTarget, regenerate: bool) -> Element {
+    let locale = use_locale().current();
+    let mut busy = use_context::<Signal<bool>>();
+    let mut confirmation = use_context::<Signal<Option<String>>>();
+    let mut recovery_request = use_context::<Signal<Option<RecoveryRequest>>>();
+    let key = target.confirmation_key(regenerate);
+    let confirm_label = if regenerate {
+        "platform_admin.personalization.regenerate_confirm_label"
+    } else {
+        "platform_admin.personalization.retry_scope_confirm_label"
+    };
+
+    rsx! {
+        div { class: "et-admin-regeneration-confirm rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-gray-900 dark:bg-gray-900 dark:text-gray-100",
+            role: "alertdialog",
+            tabindex: "-1",
+            "aria-label": t(confirm_label, locale),
+            onmounted: move |element| async move {
+                let _ = element.data().set_focus(true).await;
+            },
+            onkeydown: move |event| {
+                if event.key() == Key::Escape && !busy() {
+                    event.stop_propagation();
+                    confirmation.set(None);
+                }
+            },
+            p { class: "font-medium break-words", bdi { "{target.label}" } }
+            p { class: "mt-2",
+                if regenerate {
+                    {t("platform_admin.personalization.regenerate_confirm", locale)}
+                } else {
+                    {t("platform_admin.personalization.retry_scope_confirm", locale)}
+                }
+            }
+            p { class: "mt-2",
+                {t("platform_admin.personalization.recovery_candidates", locale)}
+                ": "
+                bdi { "{target.candidates.min(100)}" }
+            }
+            p { class: "mt-2", {t("platform_admin.personalization.recovery_cost", locale)} }
+            div { class: "mt-3 flex flex-wrap gap-2",
+                button { r#type: "button",
+                    class: "et-ui-button et-ui-button--secondary et-ui-button--lg",
+                    disabled: busy(),
+                    onclick: move |_| confirmation.set(None),
+                    {t("platform_admin.personalization.cancel", locale)}
+                }
+                button { r#type: "button",
+                    class: "et-ui-button et-ui-button--primary et-ui-button--lg",
+                    disabled: busy(),
+                    onclick: move |_| {
+                        if busy() || confirmation().as_deref() != Some(key.as_str()) {
+                            return;
+                        }
+                        busy.set(true);
+                        recovery_request.set(Some(RecoveryRequest {
+                            confirmation_key: key.clone(),
+                            action: target.action(regenerate),
+                        }));
+                    },
+                    if busy() {
+                        {t("platform_admin.personalization.retrying", locale)}
+                    } else {
+                        {t(confirm_label, locale)}
+                    }
+                }
             }
         }
     }
@@ -325,111 +633,6 @@ fn regeneration_confirmation_key(
     // The owner affects only which card renders a dialog; retry requests keep
     // their existing school/teacher/assignment scope semantics.
     format!("{school_id:?}:{teacher_user_id:?}:{assignment_id:?}:{job_id:?}:{confirmation_owner:?}")
-}
-
-/// Deliberately a second action: original retries keep historical AI policy,
-/// whereas regeneration creates an immutable NEW execution using current
-/// persisted effective school/Teacher policy. This action never saves a form.
-#[component]
-fn CurrentPolicyRetryButton(
-    school_id: Option<String>,
-    teacher_user_id: Option<String>,
-    assignment_id: Option<String>,
-    job_id: Option<String>,
-    confirmation_owner: Option<String>,
-) -> Element {
-    let locale = use_locale().current();
-    // A background overview refresh can remount a policy card after Save.
-    // Keep the requested confirmation in the stable section scope so it cannot
-    // silently disappear when the card refreshes between click and response.
-    let mut active_confirmation = use_context::<Signal<Option<String>>>();
-    let scope_key = regeneration_confirmation_key(
-        &school_id,
-        &teacher_user_id,
-        &assignment_id,
-        &job_id,
-        &confirmation_owner,
-    );
-    let scope_for_open = scope_key.clone();
-    let scope_for_confirm = scope_key.clone();
-    let mut busy = use_context::<Signal<bool>>();
-    let mut recovery_request = use_context::<Signal<Option<RecoveryRequest>>>();
-
-    if job_id.is_none() && school_id.is_none() {
-        // No unbounded Platform Admin fan-out is permitted.
-        return rsx! {};
-    }
-
-    rsx! {
-        div { class: "mt-2",
-            button {
-                r#type: "button",
-                class: "min-h-[44px] rounded-lg border border-blue-400 px-3 py-2 text-sm font-semibold text-blue-800 disabled:opacity-50 dark:text-blue-300",
-                disabled: busy(),
-                onclick: move |_| {
-                    if !busy() {
-                        active_confirmation.set(Some(scope_for_open.clone()));
-                    }
-                },
-                {t("platform_admin.personalization.regenerate_current", locale)}
-            }
-            if active_confirmation().as_deref() == Some(scope_key.as_str()) {
-                div { class: "et-admin-regeneration-confirm mt-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-gray-900 dark:bg-gray-900 dark:text-gray-100",
-                    role: "alertdialog",
-                    tabindex: "-1",
-                    onmounted: move |element| async move {
-                        let _ = element.data().set_focus(true).await;
-                    },
-                    onkeydown: move |event| {
-                        if event.key() == Key::Escape && !busy() {
-                            event.stop_propagation();
-                            active_confirmation.set(None);
-                        }
-                    },
-                    "aria-label": t("platform_admin.personalization.regenerate_confirm_label", locale),
-                    p { {t("platform_admin.personalization.regenerate_confirm", locale)} }
-                    div { class: "mt-3 flex flex-wrap gap-2",
-                        button {
-                            r#type: "button",
-                            class: "min-h-[44px] rounded border px-3 py-2",
-                            disabled: busy(),
-                            onclick: move |_| active_confirmation.set(None),
-                            {t("platform_admin.personalization.cancel", locale)}
-                        }
-                        button {
-                            r#type: "button",
-                            class: "min-h-[44px] rounded bg-blue-700 px-3 py-2 font-semibold text-white disabled:opacity-50",
-                            disabled: busy(),
-                            onclick: move |_| {
-                                if busy() || active_confirmation().as_deref() != Some(scope_for_confirm.as_str()) {
-                                    return;
-                                }
-                                busy.set(true);
-                                let action = if let Some(job_id) = job_id.clone() {
-                                    RecoveryAction::RegenerateJob(job_id)
-                                } else {
-                                    RecoveryAction::RegenerateScope(RetryAdminPersonalizationScopeRequest {
-                                        school_id: school_id.clone(),
-                                        teacher_user_id: teacher_user_id.clone(),
-                                        assignment_id: assignment_id.clone(),
-                                    })
-                                };
-                                recovery_request.set(Some(RecoveryRequest {
-                                    confirmation_key: scope_for_confirm.clone(),
-                                    action,
-                                }));
-                            },
-                            if busy() {
-                                {t("platform_admin.personalization.retrying", locale)}
-                            } else {
-                                {t("platform_admin.personalization.regenerate_confirm_label", locale)}
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 #[component]
@@ -568,11 +771,6 @@ pub fn PlatformPersonalizationSection() -> Element {
                                     h2 { class: "text-lg font-semibold text-gray-900 dark:text-white",
                                         {t("platform_admin.personalization.queue_summary", locale)}
                                     }
-                                    ScopeRetryButton {
-                                        school_id: None,
-                                        teacher_user_id: None,
-                                        assignment_id: None,
-                                    }
                                 }
                                 QueueSummaryStrip {
                                     summary: scope_summary(&data.summaries, None, None, None),
@@ -677,6 +875,11 @@ pub fn PlatformPersonalizationSection() -> Element {
                                 h2 { class: "text-lg font-semibold text-gray-900 dark:text-white",
                                     {t("platform_admin.personalization.jobs", locale)}
                                 }
+                                RecoveryPanel {
+                                    schools: data.schools.clone(),
+                                    summaries: data.summaries.clone(),
+                                    jobs: data.recent_jobs.clone(),
+                                }
                                 if data.recent_jobs.is_empty() {
                                     div { class: "et-ui-card p-6 text-sm text-gray-500",
                                         {t("platform_admin.personalization.jobs_empty", locale)}
@@ -687,12 +890,6 @@ pub fn PlatformPersonalizationSection() -> Element {
                                             PersonalizationJobCard {
                                                 key: "{job.job_id}",
                                                 job: job.clone(),
-                                                assignment_summary: scope_summary(
-                                                    &data.summaries,
-                                                    Some(job.school_id.as_str()),
-                                                    Some(job.teacher_user_id.as_str()),
-                                                    Some(job.assignment_id.as_str()),
-                                                ),
                                             }
                                         }
                                     }
@@ -794,11 +991,6 @@ fn SchoolPolicyCard(
 
             div { class: "mt-4 space-y-3",
                 QueueSummaryStrip { summary }
-                ScopeRetryButton {
-                    school_id: Some(policy.school_id.clone()),
-                    teacher_user_id: None,
-                    assignment_id: None,
-                }
             }
 
             div { class: "et-admin-policy-fields mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2",
@@ -957,11 +1149,6 @@ fn TeacherPolicyCard(
 
             div { class: "mt-4 space-y-3",
                 QueueSummaryStrip { summary }
-                ScopeRetryButton {
-                    school_id: Some(policy.school_id.clone()),
-                    teacher_user_id: Some(policy.teacher_user_id.clone()),
-                    assignment_id: None,
-                }
             }
 
             label { class: "mt-4 block text-sm",
@@ -1076,16 +1263,8 @@ fn TeacherPolicyCard(
 }
 
 #[component]
-fn PersonalizationJobCard(
-    job: AdminPersonalizationJobDto,
-    assignment_summary: Option<AdminPersonalizationScopeSummaryDto>,
-) -> Element {
+fn PersonalizationJobCard(job: AdminPersonalizationJobDto) -> Element {
     let locale = use_locale().current();
-    let mut busy = use_context::<Signal<bool>>();
-    let mut active_confirmation = use_context::<Signal<Option<String>>>();
-    let mut recovery_request = use_context::<Signal<Option<RecoveryRequest>>>();
-    let retryable = matches!(job.status.as_str(), "failed" | "cancelled");
-    let regeneration_job_id = job.job_id.clone();
     let prompt_tokens = job
         .prompt_tokens
         .map(|value| value.to_string())
@@ -1112,6 +1291,11 @@ fn PersonalizationJobCard(
                 div { class: "flex flex-wrap gap-2",
                     span { class: "rounded-full bg-gray-100 px-2.5 py-1 text-xs font-semibold dark:bg-gray-800",
                         {format!("{}: {}", t("platform_admin.personalization.status", locale), stage_label(&job.status, locale))}
+                    }
+                    if !job.is_current {
+                        span { class: "rounded-full bg-gray-100 px-2.5 py-1 text-xs font-semibold dark:bg-gray-800",
+                            {t("platform_admin.personalization.recovery_historical", locale)}
+                        }
                     }
                     span { class: "rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-800 dark:bg-blue-900/20 dark:text-blue-200",
                         {format!("{}: {}", t("platform_admin.personalization.stage", locale), stage_label(&job.processing_stage, locale))}
@@ -1163,16 +1347,6 @@ fn PersonalizationJobCard(
                 CompactField {
                     label: t("platform_admin.personalization.heartbeat_at", locale),
                     value: job.heartbeat_at.clone().unwrap_or_else(|| "—".to_string()),
-                }
-            }
-
-            div { class: "mt-4 space-y-3",
-                QueueSummaryStrip { summary: assignment_summary }
-                ScopeRetryButton {
-                    school_id: Some(job.school_id.clone()),
-                    teacher_user_id: Some(job.teacher_user_id.clone()),
-                    assignment_id: Some(job.assignment_id.clone()),
-                    confirmation_owner: Some(job.job_id.clone()),
                 }
             }
 
@@ -1261,34 +1435,6 @@ fn PersonalizationJobCard(
                 }
             }
 
-            if retryable {
-                button {
-                    r#type: "button",
-                    class: "mt-4 min-h-[44px] rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold disabled:opacity-50 dark:border-gray-700",
-                    disabled: busy(),
-                    onclick: move |_| {
-                        if busy() {
-                            return;
-                        }
-                        active_confirmation.set(None);
-                        busy.set(true);
-                        recovery_request.set(Some(RecoveryRequest {
-                            confirmation_key: format!("job:{}", job.job_id),
-                            action: RecoveryAction::OriginalJob(job.job_id.clone()),
-                        }));
-                    },
-                    {t("platform_admin.personalization.retry", locale)}
-                }
-            }
-            if retryable {
-                CurrentPolicyRetryButton {
-                    school_id: None,
-                    teacher_user_id: None,
-                    assignment_id: None,
-                    job_id: Some(regeneration_job_id.clone()),
-                    confirmation_owner: None,
-                }
-            }
         }
     }
 }

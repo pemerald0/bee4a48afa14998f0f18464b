@@ -141,6 +141,8 @@ pub struct AdminPersonalizationScopeSummaryDto {
     pub failed: i64,
     pub cancelled: i64,
     pub total: i64,
+    #[serde(default)]
+    pub historical: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -456,6 +458,7 @@ fn summary_dto(summary: AdminPersonalizationScopeSummary) -> AdminPersonalizatio
         failed: summary.failed,
         cancelled: summary.cancelled,
         total: summary.total,
+        historical: summary.historical,
     }
 }
 

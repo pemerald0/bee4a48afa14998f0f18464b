@@ -13,6 +13,41 @@ use api::server_functions::admin_personalization_functions::{
 };
 use dioxus::prelude::*;
 
+// Recovery work is owned by the section rather than the keyed card that
+// submitted it. Refreshing or reordering cards cannot cancel the task or
+// strand the shared pending state.
+#[derive(Clone)]
+enum RecoveryAction {
+    OriginalScope(RetryAdminPersonalizationScopeRequest),
+    RegenerateScope(RetryAdminPersonalizationScopeRequest),
+    OriginalJob(String),
+    RegenerateJob(String),
+}
+
+impl RecoveryAction {
+    fn error_key(&self) -> &'static str {
+        match self {
+            Self::OriginalScope(_) => "platform_admin.personalization.retry_scope_error",
+            Self::OriginalJob(_) => "platform_admin.personalization.retry_error",
+            Self::RegenerateScope(_) | Self::RegenerateJob(_) => {
+                "platform_admin.personalization.regenerate_error"
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+struct RecoveryRequest {
+    confirmation_key: String,
+    action: RecoveryAction,
+}
+
+#[derive(Clone)]
+struct RecoveryOutcome {
+    count: Option<u64>,
+    error_key: &'static str,
+}
+
 fn t(key: &'static str, locale: Locale) -> String {
     platform_admin_translation(key, locale)
         .unwrap_or(key)
@@ -154,11 +189,10 @@ fn ScopeRetryButton(
     assignment_id: Option<String>,
     // A recent job owns its own confirmation even when scopes match.
     confirmation_owner: Option<String>,
-    on_retried: EventHandler<u64>,
 ) -> Element {
     let locale = use_locale().current();
     let mut busy = use_context::<Signal<bool>>();
-    let mut error = use_signal(|| false);
+    let mut recovery_request = use_context::<Signal<Option<RecoveryRequest>>>();
     let mut active_confirmation = use_context::<Signal<Option<String>>>();
     let scope_key = original_retry_confirmation_key(
         &school_id,
@@ -234,26 +268,14 @@ fn ScopeRetryButton(
                                     return;
                                 }
                                 busy.set(true);
-                                error.set(false);
-                                let request = RetryAdminPersonalizationScopeRequest {
-                                    school_id: school_id_for_old_retry.clone(),
-                                    teacher_user_id: teacher_id_for_old_retry.clone(),
-                                    assignment_id: assignment_id_for_old_retry.clone(),
-                                };
-                                let confirmed_scope = scope_for_confirm.clone();
-                                spawn(async move {
-                                    let result = retry_admin_personalization_failed_scope(request).await;
-                                    busy.set(false);
-                                    match result {
-                                        Ok(count) => {
-                                            if active_confirmation().as_deref() == Some(confirmed_scope.as_str()) {
-                                                active_confirmation.set(None);
-                                            }
-                                            on_retried.call(count);
-                                        }
-                                        Err(_) => error.set(true),
-                                    }
-                                });
+                                recovery_request.set(Some(RecoveryRequest {
+                                    confirmation_key: scope_for_confirm.clone(),
+                                    action: RecoveryAction::OriginalScope(RetryAdminPersonalizationScopeRequest {
+                                        school_id: school_id_for_old_retry.clone(),
+                                        teacher_user_id: teacher_id_for_old_retry.clone(),
+                                        assignment_id: assignment_id_for_old_retry.clone(),
+                                    }),
+                                }));
                             },
                             if busy() {
                                 {t("platform_admin.personalization.retrying", locale)}
@@ -264,18 +286,12 @@ fn ScopeRetryButton(
                     }
                 }
             }
-            if error() {
-                p { class: "mt-2 text-xs text-red-600", role: "alert",
-                    {t("platform_admin.personalization.retry_scope_error", locale)}
-                }
-            }
             CurrentPolicyRetryButton {
                 school_id: school_id.clone(),
                 teacher_user_id: teacher_user_id.clone(),
                 assignment_id: assignment_id.clone(),
                 job_id: None,
                 confirmation_owner,
-                on_retried: move |count| on_retried.call(count),
             }
         }
     }
@@ -321,7 +337,6 @@ fn CurrentPolicyRetryButton(
     assignment_id: Option<String>,
     job_id: Option<String>,
     confirmation_owner: Option<String>,
-    on_retried: EventHandler<u64>,
 ) -> Element {
     let locale = use_locale().current();
     // A background overview refresh can remount a policy card after Save.
@@ -338,7 +353,7 @@ fn CurrentPolicyRetryButton(
     let scope_for_open = scope_key.clone();
     let scope_for_confirm = scope_key.clone();
     let mut busy = use_context::<Signal<bool>>();
-    let mut error = use_signal(|| false);
+    let mut recovery_request = use_context::<Signal<Option<RecoveryRequest>>>();
 
     if job_id.is_none() && school_id.is_none() {
         // No unbounded Platform Admin fan-out is permitted.
@@ -390,30 +405,19 @@ fn CurrentPolicyRetryButton(
                                     return;
                                 }
                                 busy.set(true);
-                                error.set(false);
-                                let job = job_id.clone();
-                                let req = RetryAdminPersonalizationScopeRequest {
-                                    school_id: school_id.clone(),
-                                    teacher_user_id: teacher_user_id.clone(),
-                                    assignment_id: assignment_id.clone(),
+                                let action = if let Some(job_id) = job_id.clone() {
+                                    RecoveryAction::RegenerateJob(job_id)
+                                } else {
+                                    RecoveryAction::RegenerateScope(RetryAdminPersonalizationScopeRequest {
+                                        school_id: school_id.clone(),
+                                        teacher_user_id: teacher_user_id.clone(),
+                                        assignment_id: assignment_id.clone(),
+                                    })
                                 };
-                                spawn(async move {
-                                    let result = if let Some(job_id) = job {
-                                        regenerate_admin_personalization_job_with_current_policy(job_id)
-                                            .await
-                                            .map(|()| 1)
-                                    } else {
-                                        regenerate_admin_personalization_with_current_policy(req).await
-                                    };
-                                    match result {
-                                        Ok(count) => {
-                                            active_confirmation.set(None);
-                                            on_retried.call(count);
-                                        }
-                                        Err(_) => error.set(true),
-                                    }
-                                    busy.set(false);
-                                });
+                                recovery_request.set(Some(RecoveryRequest {
+                                    confirmation_key: scope_for_confirm.clone(),
+                                    action,
+                                }));
                             },
                             if busy() {
                                 {t("platform_admin.personalization.retrying", locale)}
@@ -422,11 +426,6 @@ fn CurrentPolicyRetryButton(
                             }
                         }
                     }
-                }
-            }
-            if error() {
-                p { class: "mt-2 text-sm text-red-600", role: "alert",
-                    {t("platform_admin.personalization.regenerate_error", locale)}
                 }
             }
         }
@@ -438,12 +437,15 @@ pub fn PlatformPersonalizationSection() -> Element {
     let locale = use_locale().current();
     // Persistent across overview/resource refreshes and keyed policy card mounts.
     // The same scope can only have one pending new-execution confirmation.
-    let active_confirmation = use_signal(|| None::<String>);
+    let mut active_confirmation = use_signal(|| None::<String>);
     use_context_provider(|| active_confirmation);
     // All recovery intents share one section-owned single-flight lock. Policy
     // saves retain their independent state; recovery cannot overlap recovery.
-    let recovery_pending = use_signal(|| false);
+    let mut recovery_pending = use_signal(|| false);
     use_context_provider(|| recovery_pending);
+    let mut recovery_request = use_signal(|| None::<RecoveryRequest>);
+    use_context_provider(|| recovery_request);
+    let mut recovery_outcome = use_signal(|| None::<RecoveryOutcome>);
     let mut selected_school = use_signal(|| None::<(String, String)>);
     // Explicit refresh generation makes the school-selection fetch deterministic.
     // Relying only on implicit resource dependency tracking can leave the resource
@@ -452,6 +454,45 @@ pub fn PlatformPersonalizationSection() -> Element {
     let mut last_saved_policy = use_signal(|| None::<(String, String, i32)>);
     let mut overview =
         use_resource(move || async move { get_admin_personalization_overview().await });
+    use_effect(move || {
+        let Some(request) = recovery_request() else {
+            return;
+        };
+        recovery_request.set(None);
+        recovery_outcome.set(None);
+        spawn(async move {
+            let error_key = request.action.error_key();
+            let result = match request.action {
+                RecoveryAction::OriginalScope(scope) => {
+                    retry_admin_personalization_failed_scope(scope).await
+                }
+                RecoveryAction::RegenerateScope(scope) => {
+                    regenerate_admin_personalization_with_current_policy(scope).await
+                }
+                RecoveryAction::OriginalJob(job_id) => {
+                    retry_admin_personalization_job(job_id).await.map(|()| 1)
+                }
+                RecoveryAction::RegenerateJob(job_id) => {
+                    regenerate_admin_personalization_job_with_current_policy(job_id)
+                        .await
+                        .map(|()| 1)
+                }
+            };
+            if result.is_ok()
+                && active_confirmation().as_deref() == Some(request.confirmation_key.as_str())
+            {
+                active_confirmation.set(None);
+            }
+            recovery_outcome.set(Some(RecoveryOutcome {
+                count: result.ok(),
+                error_key,
+            }));
+            // Even an ambiguous transport failure is reconciled by a fresh
+            // authorized read. Never automatically repeat a mutation.
+            overview.restart();
+            recovery_pending.set(false);
+        });
+    });
     let mut teachers = use_resource(move || {
         let _generation = teacher_refresh_generation();
         let selected = selected_school();
@@ -484,6 +525,24 @@ pub fn PlatformPersonalizationSection() -> Element {
                         }
                     }
 
+                    if let Some(outcome) = recovery_outcome() {
+                        if let Some(count) = outcome.count {
+                            p { class: "et-ui-card p-3 text-sm", role: "status", "data-testid": "admin-recovery-result",
+                                if count == 0 {
+                                    {t("platform_admin.personalization.recovery_zero", locale)}
+                                } else {
+                                    {t("platform_admin.personalization.recovery_count", locale)}
+                                    ": "
+                                    bdi { "{count}" }
+                                }
+                            }
+                        } else {
+                            p { class: "et-ui-card p-3 text-sm text-red-700 dark:text-red-300", role: "alert", "data-testid": "admin-recovery-result",
+                                {t(outcome.error_key, locale)}
+                            }
+                        }
+                    }
+
                     match overview.read().as_ref() {
                         None => rsx! {
                             p { class: "text-gray-500", role: "status",
@@ -513,7 +572,6 @@ pub fn PlatformPersonalizationSection() -> Element {
                                         school_id: None,
                                         teacher_user_id: None,
                                         assignment_id: None,
-                                        on_retried: move |_| overview.restart(),
                                     }
                                 }
                                 QueueSummaryStrip {
@@ -542,7 +600,6 @@ pub fn PlatformPersonalizationSection() -> Element {
                                                 None,
                                                 None,
                                             ),
-                                            on_retried: move |_| overview.restart(),
                                             on_saved: move |saved: AdminSchoolPersonalizationPolicyDto| {
                                                 last_saved_policy.set(Some((
                                                     saved.school_name,
@@ -603,7 +660,6 @@ pub fn PlatformPersonalizationSection() -> Element {
                                                             Some(item.teacher_user_id.as_str()),
                                                             None,
                                                         ),
-                                                        on_retried: move |_| overview.restart(),
                                                         on_saved: move |_| {
                                                             teacher_refresh_generation
                                                                 .set(teacher_refresh_generation().saturating_add(1));
@@ -637,7 +693,6 @@ pub fn PlatformPersonalizationSection() -> Element {
                                                     Some(job.teacher_user_id.as_str()),
                                                     Some(job.assignment_id.as_str()),
                                                 ),
-                                                on_retried: move |_| overview.restart(),
                                             }
                                         }
                                     }
@@ -695,7 +750,6 @@ fn SchoolPolicyCard(
     policy: AdminSchoolPersonalizationPolicyDto,
     methods: Vec<AdminPersonalizationMethodDto>,
     summary: Option<AdminPersonalizationScopeSummaryDto>,
-    on_retried: EventHandler<u64>,
     on_saved: EventHandler<AdminSchoolPersonalizationPolicyDto>,
     on_manage_teachers: EventHandler<(String, String)>,
 ) -> Element {
@@ -744,7 +798,6 @@ fn SchoolPolicyCard(
                     school_id: Some(policy.school_id.clone()),
                     teacher_user_id: None,
                     assignment_id: None,
-                    on_retried,
                 }
             }
 
@@ -866,7 +919,6 @@ fn TeacherPolicyCard(
     policy: AdminTeacherPersonalizationPolicyDto,
     methods: Vec<AdminPersonalizationMethodDto>,
     summary: Option<AdminPersonalizationScopeSummaryDto>,
-    on_retried: EventHandler<u64>,
     on_saved: EventHandler,
 ) -> Element {
     let locale = use_locale().current();
@@ -909,7 +961,6 @@ fn TeacherPolicyCard(
                     school_id: Some(policy.school_id.clone()),
                     teacher_user_id: Some(policy.teacher_user_id.clone()),
                     assignment_id: None,
-                    on_retried,
                 }
             }
 
@@ -1028,12 +1079,11 @@ fn TeacherPolicyCard(
 fn PersonalizationJobCard(
     job: AdminPersonalizationJobDto,
     assignment_summary: Option<AdminPersonalizationScopeSummaryDto>,
-    on_retried: EventHandler,
 ) -> Element {
     let locale = use_locale().current();
     let mut busy = use_context::<Signal<bool>>();
     let mut active_confirmation = use_context::<Signal<Option<String>>>();
-    let mut error = use_signal(|| false);
+    let mut recovery_request = use_context::<Signal<Option<RecoveryRequest>>>();
     let retryable = matches!(job.status.as_str(), "failed" | "cancelled");
     let regeneration_job_id = job.job_id.clone();
     let prompt_tokens = job
@@ -1123,7 +1173,6 @@ fn PersonalizationJobCard(
                     teacher_user_id: Some(job.teacher_user_id.clone()),
                     assignment_id: Some(job.assignment_id.clone()),
                     confirmation_owner: Some(job.job_id.clone()),
-                    on_retried: move |_| on_retried.call(()),
                 }
             }
 
@@ -1223,15 +1272,10 @@ fn PersonalizationJobCard(
                         }
                         active_confirmation.set(None);
                         busy.set(true);
-                        error.set(false);
-                        let job_id = job.job_id.clone();
-                        spawn(async move {
-                            match retry_admin_personalization_job(job_id).await {
-                                Ok(()) => on_retried.call(()),
-                                Err(_) => error.set(true),
-                            }
-                            busy.set(false);
-                        });
+                        recovery_request.set(Some(RecoveryRequest {
+                            confirmation_key: format!("job:{}", job.job_id),
+                            action: RecoveryAction::OriginalJob(job.job_id.clone()),
+                        }));
                     },
                     {t("platform_admin.personalization.retry", locale)}
                 }
@@ -1243,12 +1287,6 @@ fn PersonalizationJobCard(
                     assignment_id: None,
                     job_id: Some(regeneration_job_id.clone()),
                     confirmation_owner: None,
-                    on_retried: move |_| on_retried.call(()),
-                }
-            }
-            if error() {
-                p { class: "mt-2 text-sm text-red-600", role: "alert",
-                    {t("platform_admin.personalization.retry_error", locale)}
                 }
             }
         }

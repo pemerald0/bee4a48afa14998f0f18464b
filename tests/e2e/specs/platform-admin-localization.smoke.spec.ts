@@ -548,7 +548,7 @@ for (const scenario of [
       await page.unroute(retryPattern);
     }
     await expect(regenerate).toBeEnabled();
-    await expect(schoolCard.getByRole('alert')).toBeVisible();
+    await expect(page.getByTestId('admin-recovery-result')).toHaveAttribute('role', 'alert');
     await originalConfirmation.getByRole('button', { name: copy.cancel, exact: true }).click();
 
     await regenerate.click();

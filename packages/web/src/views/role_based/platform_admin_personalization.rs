@@ -609,6 +609,8 @@ fn RecoveryActions(target: RecoveryTarget) -> Element {
                 div { class: "flex flex-wrap gap-2", "data-testid": "admin-recovery-actions",
                     button { r#type: "button",
                         class: "et-ui-button et-ui-button--primary et-ui-button--lg",
+                        id: "admin-recovery-original-trigger",
+                        "aria-expanded": confirmation().as_deref() == Some(original_key.as_str()),
                         disabled: busy(),
                         onclick: move |_| {
                             if !busy() {
@@ -620,6 +622,8 @@ fn RecoveryActions(target: RecoveryTarget) -> Element {
                     if allow_regeneration {
                         button { r#type: "button",
                             class: "et-ui-button et-ui-button--secondary et-ui-button--lg",
+                            id: "admin-recovery-regenerate-trigger",
+                            "aria-expanded": confirmation().as_deref() == Some(regenerate_key.as_str()),
                             disabled: busy(),
                             onclick: move |_| {
                                 if !busy() {
@@ -642,6 +646,33 @@ fn RecoveryActions(target: RecoveryTarget) -> Element {
     }
 }
 
+#[derive(Clone, Copy)]
+struct RecoveryPreviewRevision(Signal<u64>);
+
+#[derive(Clone, Copy)]
+struct RecoveryOverviewLoading(Signal<bool>);
+
+fn focus_recovery_trigger(regenerate: bool) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        let id = if regenerate {
+            "admin-recovery-regenerate-trigger"
+        } else {
+            "admin-recovery-original-trigger"
+        };
+        if let Some(button) = web_sys::window()
+            .and_then(|window| window.document())
+            .and_then(|document| document.get_element_by_id(id))
+            .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
+        {
+            let _ = button.focus();
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = regenerate;
+}
+
 #[component]
 fn RecoveryConfirmation(target: RecoveryTarget, regenerate: bool) -> Element {
     let locale = use_locale().current();
@@ -650,15 +681,29 @@ fn RecoveryConfirmation(target: RecoveryTarget, regenerate: bool) -> Element {
     let mut recovery_request = use_context::<Signal<Option<RecoveryRequest>>>();
     let key = target.confirmation_key(regenerate);
     let request = target.preview_request(regenerate);
+    let revision = use_context::<RecoveryPreviewRevision>().0;
+    let overview_loading = use_context::<RecoveryOverviewLoading>().0;
     let mut preview = use_resource(move || {
         let request = request.clone();
-        async move { get_admin_personalization_recovery_preview(request).await }
+        let requested_revision = revision();
+        async move {
+            (
+                requested_revision,
+                get_admin_personalization_recovery_preview(request).await,
+            )
+        }
     });
-    let can_confirm = preview.read().as_ref().is_some_and(|result| {
-        result
-            .as_ref()
-            .is_ok_and(|data| data.count > 0 && data.gateway_ready)
-    });
+    let preview_result = preview
+        .read()
+        .as_ref()
+        .filter(|(value, _)| *value == revision())
+        .map(|(_, result)| result.clone());
+    let can_confirm = !overview_loading()
+        && preview_result.as_ref().is_some_and(|result| {
+            result
+                .as_ref()
+                .is_ok_and(|data| data.count > 0 && data.gateway_ready)
+        });
     let confirm_label = if regenerate {
         "platform_admin.personalization.regenerate_confirm_label"
     } else {
@@ -677,6 +722,7 @@ fn RecoveryConfirmation(target: RecoveryTarget, regenerate: bool) -> Element {
                 if event.key() == Key::Escape && !busy() {
                     event.stop_propagation();
                     confirmation.set(None);
+                    focus_recovery_trigger(regenerate);
                 }
             },
             p { class: "font-medium break-words", bdi { "{target.label}" } }
@@ -687,7 +733,7 @@ fn RecoveryConfirmation(target: RecoveryTarget, regenerate: bool) -> Element {
                     {t("platform_admin.personalization.retry_scope_confirm", locale)}
                 }
             }
-            match preview.read().as_ref() {
+            match preview_result.as_ref() {
                 None => rsx! {
                     p { role: "status", class: "mt-2", {t("platform_admin.personalization.loading", locale)} }
                 },
@@ -737,7 +783,10 @@ fn RecoveryConfirmation(target: RecoveryTarget, regenerate: bool) -> Element {
                 button { r#type: "button",
                     class: "et-ui-button et-ui-button--secondary et-ui-button--lg",
                     disabled: busy(),
-                    onclick: move |_| confirmation.set(None),
+                    onclick: move |_| {
+                        confirmation.set(None);
+                        focus_recovery_trigger(regenerate);
+                    },
                     {t("platform_admin.personalization.cancel", locale)}
                 }
                 button { r#type: "button",
@@ -747,9 +796,11 @@ fn RecoveryConfirmation(target: RecoveryTarget, regenerate: bool) -> Element {
                         if busy() || confirmation().as_deref() != Some(key.as_str()) {
                             return;
                         }
-                        let eligible = preview.read().as_ref().is_some_and(|result| {
-                            result.as_ref().is_ok_and(|data| data.count > 0 && data.gateway_ready)
-                        });
+                        let eligible = !overview_loading()
+                            && preview.read().as_ref().is_some_and(|(value, result)| {
+                                *value == revision()
+                                    && result.as_ref().is_ok_and(|data| data.count > 0 && data.gateway_ready)
+                            });
                         if !eligible {
                             return;
                         }
@@ -847,6 +898,9 @@ pub fn PlatformPersonalizationSection() -> Element {
     // triggers coalesce here; a read is never restarted while one is in flight.
     let mut last_overview = use_signal(|| None::<(AdminPersonalizationOverviewDto, String)>);
     let mut overview_loading = use_signal(|| true);
+    use_context_provider(|| RecoveryOverviewLoading(overview_loading));
+    let mut preview_revision = use_signal(|| 0_u64);
+    use_context_provider(|| RecoveryPreviewRevision(preview_revision));
     let mut overview_error = use_signal(|| false);
     let mut refresh_requested = use_signal(|| false);
     let mut poll_epoch = use_signal(|| 0_u64);
@@ -867,6 +921,10 @@ pub fn PlatformPersonalizationSection() -> Element {
         if refresh_requested() && !overview_loading() {
             refresh_requested.set(false);
             overview_loading.set(true);
+            if active_confirmation.peek().is_some() {
+                let next_revision = preview_revision.peek().saturating_add(1);
+                preview_revision.set(next_revision);
+            }
             overview.restart();
         }
     });
@@ -929,9 +987,8 @@ pub fn PlatformPersonalizationSection() -> Element {
             let listener = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
                 if admin_document_visible() {
                     if !recovery_pending() {
-                        active_confirmation.set(None);
+                        refresh_requested.set(true);
                     }
-                    refresh_requested.set(true);
                     poll_epoch.set(poll_epoch().saturating_add(1));
                 }
             });
@@ -1036,7 +1093,6 @@ pub fn PlatformPersonalizationSection() -> Element {
                             class: "et-ui-button et-ui-button--secondary et-ui-button--lg",
                             disabled: overview_loading() || recovery_pending(),
                             onclick: move |_| {
-                                active_confirmation.set(None);
                                 refresh_requested.set(true);
                                 poll_epoch.set(poll_epoch().saturating_add(1));
                                 if selected_school().is_some() {

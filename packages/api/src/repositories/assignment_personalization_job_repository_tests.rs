@@ -1321,6 +1321,7 @@ async fn platform_admin_scope_summaries_and_bulk_retry_are_exact_and_bounded() {
     assert_eq!(school_summary.queued, 2);
     assert_eq!(school_summary.running, 0);
     assert_eq!(school_summary.failed, 0);
+    assert_eq!(school_summary.historical, 0);
 
     let teacher_summary = summaries
         .iter()
@@ -1480,6 +1481,32 @@ async fn admin_regeneration_snapshots_current_policy_without_mutating_old_failed
     assert_eq!(current_summary.queued, 2);
     assert_eq!(current_summary.failed, 0);
     assert_eq!(current_summary.latest_failed_job_id, None);
+
+    let admin_summaries = run_as(
+        fixture.pool.as_ref(),
+        actor(admin, "PlatformAdmin", fixture.school_id),
+        jobs.summaries_for_platform_admin(admin),
+    )
+    .await
+    .expect("admin current and historical generation summaries");
+    for (teacher, assignment) in [
+        (None, None),
+        (Some(fixture.teacher_user), None),
+        (Some(fixture.teacher_user), Some(fixture.assignment_id)),
+    ] {
+        let scope = admin_summaries
+            .iter()
+            .find(|summary| {
+                summary.school_id == Some(fixture.school_id)
+                    && summary.teacher_user_id == teacher
+                    && summary.assignment_id == assignment
+            })
+            .expect("exact scope");
+        assert_eq!(
+            (scope.total, scope.queued, scope.failed, scope.historical),
+            (2, 2, 0, 1)
+        );
+    }
 
     // Student delivery must select the NEW queued generation rather than
     // silently returning the superseded historical failed DeepSeek job.

@@ -523,6 +523,34 @@ for (const scenario of [
       name: copy.regenerateCurrent, exact: true,
     });
     await expect(regenerate).toBeVisible();
+
+    // Hold the original-settings request at the browser boundary. No paid
+    // mutation is forwarded; both recovery intents and other scopes must lock
+    // until the request settles, including the failure path.
+    let releaseRetry!: () => void;
+    const heldRetry = new Promise<void>((resolve) => { releaseRetry = resolve; });
+    const retryPattern = '**/admin/personalization/retry-failed-scope*';
+    await page.route(retryPattern, async (route) => {
+      await heldRetry;
+      await route.abort('failed');
+    });
+    try {
+      await schoolCard.getByRole('button', { name: copy.retryFailedScope, exact: true }).click();
+      await originalConfirmation.getByRole('button', {
+        name: /Confirm retry with original settings|تأیید تلاش مجدد با تنظیمات قبلی/,
+      }).click();
+      await expect.poll(() => retryRequests.length).toBe(1);
+      await expect(regenerate).toBeDisabled();
+      await expect(page.getByRole('button', { name: copy.retryFailedScope, exact: true }).first()).toBeDisabled();
+      await expect(originalConfirmation.getByRole('button', { name: copy.cancel, exact: true })).toBeDisabled();
+    } finally {
+      releaseRetry();
+      await page.unroute(retryPattern);
+    }
+    await expect(regenerate).toBeEnabled();
+    await expect(schoolCard.getByRole('alert')).toBeVisible();
+    await originalConfirmation.getByRole('button', { name: copy.cancel, exact: true }).click();
+
     await regenerate.click();
     const confirmation = schoolCard.getByRole('alertdialog');
     await expect(confirmation).toBeVisible();

@@ -632,7 +632,7 @@ fn RecoveryConfirmation(target: RecoveryTarget, regenerate: bool) -> Element {
                                 if regenerate {
                                     p { class: "mt-2 font-medium", {t("platform_admin.personalization.recovery_current_policy", locale)} }
                                     p { class: "break-words",
-                                        bdi { "{group.current_profile} · {group.current_model.as_deref().unwrap_or("—")} · {group.current_scope} v{group.current_version}" }
+                                        bdi { {format!("{} · {} · {} v{}", group.current_profile, group.current_model.as_deref().unwrap_or("—"), group.current_scope, group.current_version)} }
                                         " · "
                                         {delivery_label(&group.current_delivery, locale)}
                                     }

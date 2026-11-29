@@ -136,6 +136,7 @@ pub struct AdminPersonalizationScopeSummary {
     pub failed: i64,
     pub cancelled: i64,
     pub total: i64,
+    pub historical: i64,
 }
 
 /// Fixed projection: never serialize the lease or arbitrary database metadata.
@@ -232,17 +233,32 @@ impl AssignmentPersonalizationJobRepository {
         self.require_platform_admin(actor_id).await?;
         let rows = sqlx::query(
             r#"
+            WITH classified_jobs AS (
+                SELECT job.school_id, job.requested_by, job.assignment_id, job.status,
+                       NOT EXISTS (
+                           SELECT 1 FROM assignment_personalization_jobs newer
+                           WHERE newer.school_id = job.school_id
+                             AND newer.requested_by = job.requested_by
+                             AND newer.assignment_id = job.assignment_id
+                             AND newer.student_id = job.student_id
+                             AND newer.profile_name = job.profile_name
+                             AND newer.profile_version = job.profile_version
+                             AND newer.execution_generation > job.execution_generation
+                       ) AS is_current
+                FROM assignment_personalization_jobs job
+            )
             SELECT
                 school_id,
                 requested_by AS teacher_user_id,
                 assignment_id,
-                COUNT(*) FILTER (WHERE status = 'queued') AS queued,
-                COUNT(*) FILTER (WHERE status = 'running') AS running,
-                COUNT(*) FILTER (WHERE status = 'succeeded') AS succeeded,
-                COUNT(*) FILTER (WHERE status = 'failed') AS failed,
-                COUNT(*) FILTER (WHERE status = 'cancelled') AS cancelled,
-                COUNT(*) AS total
-            FROM assignment_personalization_jobs
+                COUNT(*) FILTER (WHERE is_current AND status = 'queued') AS queued,
+                COUNT(*) FILTER (WHERE is_current AND status = 'running') AS running,
+                COUNT(*) FILTER (WHERE is_current AND status = 'succeeded') AS succeeded,
+                COUNT(*) FILTER (WHERE is_current AND status = 'failed') AS failed,
+                COUNT(*) FILTER (WHERE is_current AND status = 'cancelled') AS cancelled,
+                COUNT(*) FILTER (WHERE is_current) AS total,
+                COUNT(*) FILTER (WHERE NOT is_current) AS historical
+            FROM classified_jobs
             GROUP BY GROUPING SETS (
                 (),
                 (school_id),
@@ -267,6 +283,7 @@ impl AssignmentPersonalizationJobRepository {
                     failed: row.try_get("failed")?,
                     cancelled: row.try_get("cancelled")?,
                     total: row.try_get("total")?,
+                    historical: row.try_get("historical")?,
                 })
             })
             .collect()

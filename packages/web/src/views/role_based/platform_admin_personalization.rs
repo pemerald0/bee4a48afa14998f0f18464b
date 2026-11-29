@@ -323,8 +323,12 @@ fn RecoveryPanel(
         .iter()
         .filter(|job| {
             school_id.as_ref().is_none_or(|id| &job.school_id == id)
-                && teacher_id.as_ref().is_none_or(|id| &job.teacher_user_id == id)
-                && assignment_id.as_ref().is_none_or(|id| &job.assignment_id == id)
+                && teacher_id
+                    .as_ref()
+                    .is_none_or(|id| &job.teacher_user_id == id)
+                && assignment_id
+                    .as_ref()
+                    .is_none_or(|id| &job.assignment_id == id)
                 && match selected_status.as_str() {
                     "" => true,
                     "historical" => !job.is_current,

@@ -129,13 +129,20 @@ fn QueueSummaryStrip(summary: Option<AdminPersonalizationScopeSummaryDto>) -> El
     };
 
     rsx! {
-        dl { class: "grid grid-cols-2 gap-2 text-sm sm:grid-cols-3 xl:grid-cols-6",
-            CompactField { label: t("platform_admin.personalization.total", locale), value: summary.total.to_string() }
-            CompactField { label: stage_label("queued", locale), value: summary.queued.to_string() }
-            CompactField { label: stage_label("running", locale), value: summary.running.to_string() }
-            CompactField { label: stage_label("succeeded", locale), value: summary.succeeded.to_string() }
-            CompactField { label: stage_label("failed", locale), value: summary.failed.to_string() }
-            CompactField { label: stage_label("cancelled", locale), value: summary.cancelled.to_string() }
+        div { class: "space-y-2",
+            dl { class: "grid grid-cols-2 gap-2 text-sm sm:grid-cols-3 xl:grid-cols-6",
+                CompactField { label: t("platform_admin.personalization.current_executions", locale), value: summary.total.to_string() }
+                CompactField { label: stage_label("queued", locale), value: summary.queued.to_string() }
+                CompactField { label: stage_label("running", locale), value: summary.running.to_string() }
+                CompactField { label: stage_label("succeeded", locale), value: summary.succeeded.to_string() }
+                CompactField { label: stage_label("failed", locale), value: summary.failed.to_string() }
+                CompactField { label: stage_label("cancelled", locale), value: summary.cancelled.to_string() }
+            }
+            p { class: "text-sm text-gray-600 dark:text-gray-300",
+                {t("platform_admin.personalization.historical_executions", locale)}
+                ": "
+                bdi { "{summary.historical}" }
+            }
         }
     }
 }

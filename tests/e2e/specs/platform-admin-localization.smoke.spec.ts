@@ -501,6 +501,21 @@ for (const scenario of [
     await expect(specializationInstructions).toHaveValue(copy.specializationExample);
     await expect(page.getByRole('status')).toContainText(/v[0-9]+/);
     await expect(schoolCard.getByRole('button', { name: copy.retryFailedScope, exact: true })).toBeVisible();
+    // Original-snapshot batch retry must not mutate on open or cancel.
+    const retryRequests: string[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && request.url().includes('/admin/personalization/retry-failed-scope')) {
+        retryRequests.push(request.url());
+      }
+    });
+    await schoolCard.getByRole('button', { name: copy.retryFailedScope, exact: true }).click();
+    const originalConfirmation = schoolCard.getByRole('alertdialog');
+    await expect(originalConfirmation).toBeVisible();
+    await expect(originalConfirmation).toContainText(/original saved settings|تنظیمات ذخیره‌شده قبلی/);
+    await originalConfirmation.getByRole('button', { name: copy.cancel, exact: true }).click();
+    await expect(originalConfirmation).toHaveCount(0);
+    expect(retryRequests).toHaveLength(0);
+
     // New-policy regeneration is intentionally distinct from retrying the old
     // snapshotted provider. Explicit confirmation is required even for school
     // scope and dismissing it must be non-mutating.

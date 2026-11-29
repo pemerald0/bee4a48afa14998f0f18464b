@@ -152,6 +152,15 @@ fn ScopeRetryButton(
     let locale = use_locale().current();
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| false);
+    let mut active_confirmation = use_context::<Signal<Option<String>>>();
+    let scope_key = original_retry_confirmation_key(
+        &school_id,
+        &teacher_user_id,
+        &assignment_id,
+        &confirmation_owner,
+    );
+    let scope_for_open = scope_key.clone();
+    let scope_for_confirm = scope_key.clone();
     let school_id_for_old_retry = school_id.clone();
     let teacher_id_for_old_retry = teacher_user_id.clone();
     let assignment_id_for_old_retry = assignment_id.clone();
@@ -160,31 +169,92 @@ fn ScopeRetryButton(
         div {
             button {
                 r#type: "button",
-                class: "rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold disabled:opacity-50 dark:border-gray-700",
+                class: "min-h-[44px] rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold disabled:opacity-50 dark:border-gray-700",
                 disabled: busy(),
                 onclick: move |_| {
-                    if busy() {
-                        return;
+                    if !busy() {
+                        active_confirmation.set(Some(scope_for_open.clone()));
                     }
-                    busy.set(true);
-                    error.set(false);
-                    let request = RetryAdminPersonalizationScopeRequest {
-                        school_id: school_id_for_old_retry.clone(),
-                        teacher_user_id: teacher_id_for_old_retry.clone(),
-                        assignment_id: assignment_id_for_old_retry.clone(),
-                    };
-                    spawn(async move {
-                        match retry_admin_personalization_failed_scope(request).await {
-                            Ok(count) => on_retried.call(count),
-                            Err(_) => error.set(true),
-                        }
-                        busy.set(false);
-                    });
                 },
-                if busy() {
-                    {t("platform_admin.personalization.retrying", locale)}
-                } else {
-                    {t("platform_admin.personalization.retry_failed_scope", locale)}
+                {t("platform_admin.personalization.retry_failed_scope", locale)}
+            }
+            if active_confirmation().as_deref() == Some(scope_key.as_str()) {
+                div {
+                    class: "mt-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-gray-900 dark:bg-gray-900 dark:text-gray-100",
+                    role: "alertdialog",
+                    tabindex: "-1",
+                    "aria-label": t("platform_admin.personalization.retry_scope_confirm_label", locale),
+                    onmounted: move |element| async move {
+                        let _ = element.data().set_focus(true).await;
+                    },
+                    onkeydown: move |event| {
+                        if event.key() == Key::Escape && !busy() {
+                            event.stop_propagation();
+                            active_confirmation.set(None);
+                        }
+                    },
+                    p { {t("platform_admin.personalization.retry_scope_confirm", locale)} }
+                    if school_id.is_none() {
+                        p { class: "mt-2 font-semibold", {t("platform_admin.personalization.retry_scope_all_schools", locale)} }
+                    } else {
+                        dl { class: "mt-2 space-y-1",
+                            dt { {t("platform_admin.personalization.schools", locale)} }
+                            dd { class: "break-all", dir: "ltr", "{school_id.as_deref().unwrap_or_default()}" }
+                            if let Some(teacher) = teacher_user_id.as_ref() {
+                                dt { {t("platform_admin.personalization.teachers", locale)} }
+                                dd { class: "break-all", dir: "ltr", "{teacher}" }
+                            }
+                            if let Some(assignment) = assignment_id.as_ref() {
+                                dt { {t("platform_admin.personalization.retry_scope_assignment", locale)} }
+                                dd { class: "break-all", dir: "ltr", "{assignment}" }
+                            }
+                        }
+                    }
+                    div { class: "mt-3 flex flex-wrap gap-2",
+                        button {
+                            r#type: "button",
+                            class: "min-h-[44px] rounded border px-3 py-2",
+                            disabled: busy(),
+                            onclick: move |_| active_confirmation.set(None),
+                            {t("platform_admin.personalization.cancel", locale)}
+                        }
+                        button {
+                            r#type: "button",
+                            class: "min-h-[44px] rounded bg-blue-700 px-3 py-2 font-semibold text-white disabled:opacity-50",
+                            disabled: busy(),
+                            onclick: move |_| {
+                                if busy() || active_confirmation().as_deref() != Some(scope_for_confirm.as_str()) {
+                                    return;
+                                }
+                                busy.set(true);
+                                error.set(false);
+                                let request = RetryAdminPersonalizationScopeRequest {
+                                    school_id: school_id_for_old_retry.clone(),
+                                    teacher_user_id: teacher_id_for_old_retry.clone(),
+                                    assignment_id: assignment_id_for_old_retry.clone(),
+                                };
+                                let confirmed_scope = scope_for_confirm.clone();
+                                spawn(async move {
+                                    let result = retry_admin_personalization_failed_scope(request).await;
+                                    busy.set(false);
+                                    match result {
+                                        Ok(count) => {
+                                            if active_confirmation().as_deref() == Some(confirmed_scope.as_str()) {
+                                                active_confirmation.set(None);
+                                            }
+                                            on_retried.call(count);
+                                        }
+                                        Err(_) => error.set(true),
+                                    }
+                                });
+                            },
+                            if busy() {
+                                {t("platform_admin.personalization.retrying", locale)}
+                            } else {
+                                {t("platform_admin.personalization.retry_scope_confirm_label", locale)}
+                            }
+                        }
+                    }
                 }
             }
             if error() {
@@ -202,6 +272,24 @@ fn ScopeRetryButton(
             }
         }
     }
+}
+
+fn original_retry_confirmation_key(
+    school_id: &Option<String>,
+    teacher_user_id: &Option<String>,
+    assignment_id: &Option<String>,
+    confirmation_owner: &Option<String>,
+) -> String {
+    format!(
+        "original:{}",
+        regeneration_confirmation_key(
+            school_id,
+            teacher_user_id,
+            assignment_id,
+            &None,
+            confirmation_owner,
+        )
+    )
 }
 
 fn regeneration_confirmation_key(
@@ -1203,7 +1291,26 @@ fn CompactField(label: String, value: String) -> Element {
 
 #[cfg(test)]
 mod regeneration_confirmation_tests {
-    use super::regeneration_confirmation_key;
+    use super::{original_retry_confirmation_key, regeneration_confirmation_key};
+
+    #[test]
+    fn original_retry_confirmation_is_bound_to_scope_owner_and_intent() {
+        let school = Some("school-a".to_string());
+        let owner = Some("job-a".to_string());
+        let original = original_retry_confirmation_key(&school, &None, &None, &owner);
+        assert_ne!(
+            original,
+            regeneration_confirmation_key(&school, &None, &None, &None, &owner)
+        );
+        assert_ne!(
+            original,
+            original_retry_confirmation_key(&school, &None, &None, &None)
+        );
+        assert_ne!(
+            original,
+            original_retry_confirmation_key(&None, &None, &None, &owner)
+        );
+    }
 
     #[test]
     fn recent_jobs_for_same_assignment_use_distinct_confirmation_owners() {

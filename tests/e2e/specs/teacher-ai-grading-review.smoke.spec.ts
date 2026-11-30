@@ -63,7 +63,11 @@ for (const scenario of [
     await expect(dialog).toBeVisible();
     // The Material icon contributes text to the heading element, so exact
     // heading text locators are invalid even though the panel is visible.
-    await page.getByRole('dialog').getByTestId('grading-mode-ai').click();
+    const gradingDialog = page.getByRole('dialog');
+    await expect(gradingDialog.getByTestId('publish-manual-grade')).toBeVisible();
+    await gradingDialog.getByTestId('grading-mode-ai').click();
+    await expect(gradingDialog.getByTestId('publish-manual-grade')).toHaveCount(0);
+    await expect(gradingDialog.getByTestId('grading-evidence')).toBeVisible();
     const panel = dialog.locator('section').filter({ hasText: scenario.title }).last();
     await expect(panel).toBeVisible();
     await expect(panel).toContainText(scenario.title);
@@ -90,5 +94,13 @@ for (const scenario of [
       name: scenario.locale === 'fa' ? 'تأیید و انتشار نمره' : 'Accept & publish grade',
     })).toHaveCount(0);
     await expect(panel).not.toContainText('grading.');
+    for (const width of [320, 375, 430, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect.poll(() => gradingDialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await expect(gradingDialog.getByTestId('grading-mode-manual')).toBeVisible();
+    }
+    await gradingDialog.getByTestId('grading-mode-manual').click();
+    await expect(gradingDialog.getByTestId('publish-manual-grade')).toBeVisible();
+    await expect(panel).toHaveCount(0);
   });
 }

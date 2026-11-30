@@ -313,6 +313,7 @@ fn GradeSubmissionModal(
     on_graded: EventHandler,
 ) -> Element {
     let locale = use_locale();
+    let submitted_at = format_product_datetime_text(&submission.submitted_at, locale.current());
 
     let mut grade_value = use_signal(|| {
         if let Some(g) = submission
@@ -406,7 +407,7 @@ fn GradeSubmissionModal(
             on_close: move |_| if !is_submitting() && !ai_busy() { on_close.call(()) },
             children: rsx! {
                 div {
-                    class: "space-y-6",
+                    class: "et-teacher-grading-workspace space-y-6",
 
                     // Student info header
                     div {
@@ -417,10 +418,17 @@ fn GradeSubmissionModal(
                         }
                         div {
                             h4 { class: "font-bold text-gray-900 dark:text-white", "{submission.student_name}" }
-                            p { class: "text-sm text-gray-500 dark:text-gray-400", "{submission.assignment_title}" }
+                            p { class: "text-sm text-gray-500 dark:text-gray-400 break-words", "{submission.assignment_title}" }
+                            p { class: "text-sm text-gray-500 dark:text-gray-400",
+                                bdi { "{submitted_at}" }
+                                " · "
+                                bdi { dir: "ltr", "/ {submission.grade_scale}" }
+                            }
                         }
                     }
 
+                    div { class: "et-teacher-grading-grid",
+                    section { class: "et-teacher-grading-evidence space-y-4 min-w-0", "data-testid": "grading-evidence",
                     if let Ok(id)=uuid::Uuid::parse_str(&submission.custom_assignment_id) {
                         crate::views::role_based::shared::submission_files::SubmittedOriginals {assignment_id:id}
                     }
@@ -429,11 +437,13 @@ fn GradeSubmissionModal(
                         class: "space-y-2",
                         label { class: "block text-sm font-medium text-gray-700 dark:text-gray-300", "{locale.t(\"submissions.student_work_label\")}" }
                         div {
-                            class: "p-4 bg-gray-50 dark:bg-gray-800 rounded-lg text-gray-700 dark:text-gray-300 max-h-64 overflow-y-auto whitespace-pre-wrap",
+                            class: "p-4 bg-gray-50 dark:bg-gray-800 rounded-lg text-gray-700 dark:text-gray-300 max-h-64 overflow-y-auto whitespace-pre-wrap break-words",
                             "{submission.content}"
                         }
                     }
 
+                    }
+                    section { class: "et-teacher-grading-controls space-y-4 min-w-0", "data-testid": "grading-controls",
                     div { class: "flex flex-wrap gap-2",
                         role: "group",
                         "aria-label": "{locale.t(\"ai_grading.mode_label\")}",
@@ -473,10 +483,11 @@ fn GradeSubmissionModal(
                     // Grade input
                     div {
                         class: "space-y-2",
-                        label { class: "block text-sm font-medium text-gray-700 dark:text-gray-300", "{locale.t(\"submissions.grade_range_label\")}" }
+                        label { r#for: "teacher-final-grade", class: "block text-sm font-medium text-gray-700 dark:text-gray-300", "{locale.t(\"submissions.grade_range_label\")}" }
                         div {
                             class: "relative",
                             input {
+                                id: "teacher-final-grade",
                                 r#type: "number",
                                 class: "w-full px-4 py-3 pr-12 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent outline-none transition-all text-gray-900 dark:text-white text-lg font-bold",
                                 placeholder: "{locale.max_grade()}",
@@ -496,8 +507,9 @@ fn GradeSubmissionModal(
                     // Feedback textarea
                     div {
                         class: "space-y-2",
-                        label { class: "block text-sm font-medium text-gray-700 dark:text-gray-300", "{locale.t(\"submissions.feedback_optional\")}" }
+                        label { r#for: "teacher-final-feedback", class: "block text-sm font-medium text-gray-700 dark:text-gray-300", "{locale.t(\"submissions.feedback_optional\")}" }
                         textarea {
+                            id: "teacher-final-feedback",
                             class: "w-full px-4 py-3 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent outline-none transition-all resize-none text-gray-900 dark:text-white h-24",
                             placeholder: "{locale.t(\"submissions.feedback_placeholder\")}",
                             disabled: is_submitting(),
@@ -510,6 +522,7 @@ fn GradeSubmissionModal(
                     if let Some(err) = error_msg() {
                         div {
                             class: "p-3 bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 rounded-lg text-sm flex items-center gap-2",
+                            role: "alert",
                             span { class: "material-icons-outlined text-base", "error" }
                             "{err}"
                         }
@@ -517,15 +530,16 @@ fn GradeSubmissionModal(
 
                     // Actions
                     div {
-                        class: "flex justify-end gap-3 pt-4 border-t border-gray-100 dark:border-gray-800",
+                        class: "et-teacher-grading-footer flex flex-wrap justify-end gap-3",
                         button {
-                            class: "px-6 py-2.5 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg font-medium transition-colors",
+                            class: "et-ui-button et-ui-button--lg et-ui-button--secondary min-h-[44px]",
                             disabled: is_submitting(),
                             onclick: move |_| on_close.call(()),
                             "{locale.t(\"common.cancel\")}"
                         }
                         button {
-                            class: "px-6 py-2.5 bg-primary hover:bg-blue-700 text-white rounded-lg font-medium transition-colors flex items-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed",
+                            class: "et-ui-button et-ui-button--lg et-ui-button--primary min-h-[44px]",
+                            "data-testid": "publish-manual-grade",
                             disabled: is_submitting() || grade_value().is_empty(),
                             onclick: handle_submit,
                             if is_submitting() {
@@ -535,6 +549,8 @@ fn GradeSubmissionModal(
                                 span { class: "material-icons-outlined text-lg", "check" }
                                 "{locale.t(\"submissions.save_btn\")}" }
                         }
+                    }
+                    }
                     }
                     }
                 }

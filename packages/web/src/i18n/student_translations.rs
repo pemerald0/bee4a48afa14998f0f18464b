@@ -162,6 +162,8 @@ pub(crate) fn student_translation(key: &'static str, locale: Locale) -> Option<&
         (Locale::Fa, "student.assignments.action_feedback") => Some("مشاهده بازخورد"),
         (Locale::En, "student.assignments.details_title") => Some("Assignment details"),
         (Locale::Fa, "student.assignments.details_title") => Some("جزئیات تکلیف"),
+        (Locale::En, "student.assignments.last_checked") => Some("Last checked"),
+        (Locale::Fa, "student.assignments.last_checked") => Some("آخرین بررسی"),
         (Locale::En, "student.assignments.details_loading") => Some("Loading assignment…"),
         (Locale::Fa, "student.assignments.details_loading") => Some("در حال بارگذاری تکلیف…"),
         (Locale::En, "student.assignments.details_load_error") => {
@@ -396,6 +398,7 @@ mod tests {
         "student.assignments.action_submission",
         "student.assignments.action_feedback",
         "student.assignments.details_title",
+        "student.assignments.last_checked",
         "student.assignments.details_loading",
         "student.assignments.details_load_error",
         "student.assignments.details_unavailable",

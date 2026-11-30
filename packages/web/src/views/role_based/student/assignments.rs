@@ -45,8 +45,12 @@ pub fn StudentAssignments() -> Element {
     let mut modal = use_signal(|| AssignmentModal::None);
     let mut return_assignment_focus = use_signal(|| None::<String>);
     let mut refreshing = use_signal(|| true);
+    let mut last_checked = use_signal(|| None::<String>);
     let mut resource = use_resource(move || async move {
         let result = get_student_assignments().await;
+        if result.is_ok() {
+            last_checked.set(Some(chrono::Utc::now().to_rfc3339()));
+        }
         refreshing.set(false);
         result
     });
@@ -62,7 +66,12 @@ pub fn StudentAssignments() -> Element {
             && modal() == AssignmentModal::None
             && matches!(resource.read().as_ref(), Some(Ok(items)) if items.iter().any(|item| item.presentation_state == StudentAssignmentPresentationState::Submitted))
     });
-    use_assignment_status_poll(poll_active, refresh);
+    let poll_failed = use_memo(move || {
+        !refreshing()
+            && modal() == AssignmentModal::None
+            && matches!(resource.read().as_ref(), Some(Err(_)))
+    });
+    use_assignment_status_poll(poll_active, poll_failed, refresh);
 
     use_effect(move || {
         if modal() == AssignmentModal::None && resource.read().is_some() {
@@ -107,12 +116,15 @@ pub fn StudentAssignments() -> Element {
                 if refreshing() && resource.read().is_none() {
                     p { role: "status", "{locale.t(\"student.assignments.details_loading\")}" }
                 }
+                if let Some(checked_at) = last_checked() {
+                    LastAssignmentCheck { checked_at }
+                }
             }
             match resource.read().as_ref() {
                 None => rsx! { AssignmentSkeletonList {} },
                 Some(Err(_)) => rsx! {
                     div { class: "et-state-panel et-state-panel--error",
-                        p { "{locale.t(\"student.assignments.load_error\")}" }
+                        p { role: "alert", "{locale.t(\"student.assignments.load_error\")}" }
                         button {
                             class: "et-inline-action mt-3",
                             onclick: move |_| refresh.call(()),
@@ -216,7 +228,10 @@ fn use_assignment_focus_refresh(refresh: Callback<()>) {
                 .add_event_listener_with_callback("focus", callback.as_ref().unchecked_ref())
                 .ok()?;
             if document
-                .add_event_listener_with_callback("visibilitychange", callback.as_ref().unchecked_ref())
+                .add_event_listener_with_callback(
+                    "visibilitychange",
+                    callback.as_ref().unchecked_ref(),
+                )
                 .is_err()
             {
                 let _ = window.remove_event_listener_with_callback(
@@ -247,7 +262,7 @@ fn use_assignment_focus_refresh(refresh: Callback<()>) {
 
 /// A mounted active view gets at most twelve automatic checks.
 /// Focus and explicit refresh remain available after that budget is used.
-fn use_assignment_status_poll(active: Memo<bool>, refresh: Callback<()>) {
+fn use_assignment_status_poll(active: Memo<bool>, failed: Memo<bool>, refresh: Callback<()>) {
     #[cfg(target_arch = "wasm32")]
     {
         use gloo_timers::callback::Timeout;
@@ -257,18 +272,37 @@ fn use_assignment_status_poll(active: Memo<bool>, refresh: Callback<()>) {
         };
         let timer = use_hook(|| Rc::new(RefCell::new(None::<Timeout>)));
         let remaining = use_hook(|| Rc::new(Cell::new(12_u8)));
+        let was_active = use_hook(|| Rc::new(Cell::new(false)));
+        let failures = use_hook(|| Rc::new(Cell::new(0_u8)));
         let effect_timer = timer.clone();
         use_effect(move || {
             effect_timer.borrow_mut().take();
-            if active() && remaining.get() > 0 {
+            let is_active = active();
+            let read_failed = failed();
+            if is_active {
+                was_active.set(true);
+                failures.set(0);
+            }
+            let delay = if is_active {
+                Some(5_000)
+            } else if read_failed && was_active.get() && failures.get() < 2 {
+                Some(10_000 * (u32::from(failures.get()) + 1))
+            } else {
+                None
+            };
+            if let Some(delay) = delay.filter(|_| remaining.get() > 0) {
                 let remaining = remaining.clone();
-                let next = Timeout::new(5_000, move || {
-                    if active()
+                let failures = failures.clone();
+                let next = Timeout::new(delay, move || {
+                    if (active() || failed())
                         && web_sys::window()
                             .and_then(|window| window.document())
                             .is_some_and(|document| !document.hidden())
                     {
                         remaining.set(remaining.get() - 1);
+                        if read_failed {
+                            failures.set(failures.get() + 1);
+                        }
                         refresh.call(());
                     }
                 });
@@ -280,7 +314,18 @@ fn use_assignment_status_poll(active: Memo<bool>, refresh: Callback<()>) {
         });
     }
     #[cfg(not(target_arch = "wasm32"))]
-    let _ = (active, refresh);
+    let _ = (active, failed, refresh);
+}
+
+#[component]
+fn LastAssignmentCheck(checked_at: String) -> Element {
+    let locale = use_locale();
+    rsx! {
+        p { class: "text-sm", "data-testid": "assignment-last-checked",
+            "{locale.t(\"student.assignments.last_checked\")}: "
+            bdi { "data-checked-at": "{checked_at}", {format_product_datetime_text(&checked_at, locale.current())} }
+        }
+    }
 }
 
 fn assignment_matches_filter(state: StudentAssignmentPresentationState, filter: &str) -> bool {
@@ -440,6 +485,7 @@ fn AssignmentDetailModal(
     let id_for_fetch = assignment_id.clone();
     let id_for_work = assignment_id.clone();
     let mut refreshing = use_signal(|| true);
+    let mut last_checked = use_signal(|| None::<String>);
     let mut details = use_resource(move || {
         let id = id_for_fetch.clone();
         async move {
@@ -447,6 +493,9 @@ fn AssignmentDetailModal(
                 Ok(Some(item)) => {
                     let eligibility = get_student_submission_eligibility(id.clone()).await.ok();
                     let submission = get_submission_for_assignment(id).await.ok();
+                    if eligibility.is_some() && submission.is_some() {
+                        last_checked.set(Some(chrono::Utc::now().to_rfc3339()));
+                    }
                     Ok(Some((item, eligibility, submission)))
                 }
                 Ok(None) => Ok(None),
@@ -467,7 +516,11 @@ fn AssignmentDetailModal(
         !refreshing()
             && matches!(details.read().as_ref(), Some(Ok(Some((item, Some(_), Some(submission))))) if item.delivery_state == "preparing" || submission.as_ref().is_some_and(|saved| saved.grade.is_none()))
     });
-    use_assignment_status_poll(poll_active, refresh);
+    let poll_failed = use_memo(move || {
+        !refreshing()
+            && matches!(details.read().as_ref(), Some(Err(_)) | Some(Ok(Some((_, None, _)))) | Some(Ok(Some((_, _, None)))))
+    });
+    use_assignment_status_poll(poll_active, poll_failed, refresh);
 
     rsx! {
         Modal {
@@ -477,10 +530,13 @@ fn AssignmentDetailModal(
             children: rsx! {
                 div { class: "flex flex-wrap items-center gap-2",
                     button { class: "et-ui-button et-ui-button--lg et-ui-button--secondary", disabled: refreshing(), onclick: move |_| refresh.call(()), "data-testid": "refresh-assignment-details", "{locale.t(\"common.refresh\")}" }
+                    if let Some(checked_at) = last_checked() {
+                        LastAssignmentCheck { checked_at }
+                    }
                 }
                 match details.read().as_ref() {
                     None => rsx! { p { class: "py-8 text-center text-gray-500", "{locale.t(\"student.assignments.details_loading\")}" } },
-                    Some(Err(_)) => rsx! { p { class: "py-8 text-center text-red-600", "{locale.t(\"student.assignments.details_load_error\")}" } },
+                    Some(Err(_)) => rsx! { p { role: "alert", class: "py-8 text-center text-red-600", "{locale.t(\"student.assignments.details_load_error\")}" } },
                     Some(Ok(None)) => rsx! { p { class: "py-8 text-center text-gray-500", "{locale.t(\"student.assignments.details_unavailable\")}" } },
                     Some(Ok(Some((item, eligibility, submission)))) => rsx! {
                         AssignmentDetails {

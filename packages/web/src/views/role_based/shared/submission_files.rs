@@ -34,6 +34,20 @@ pub fn SubmissionFiles(
     });
     use_effect(move || match current.read().as_ref() {
         Some(Ok(files)) => {
+            // A response can be lost after verification. Only the canonical
+            // attachment ID and Ready state can settle a local upload.
+            let verified: Vec<_> = pending
+                .peek()
+                .iter()
+                .filter(|local| files.iter().any(|remote| {
+                    local.reserved_id == Some(remote.id) && remote.status == AttachmentStatus::Ready
+                }))
+                .map(|local| local.request_id)
+                .collect();
+            if !verified.is_empty() {
+                pending.with_mut(|items| items.retain(|item| !verified.contains(&item.request_id)));
+                failed_uploads.with_mut(|ids| ids.retain(|id| !verified.contains(id)));
+            }
             // Accepted originals are read-only and never silently carried into a new draft.
             attachments.set(
                 files
@@ -65,8 +79,15 @@ pub fn SubmissionFiles(
                     .any(|file| file.status == AttachmentStatus::Pending),
         );
     });
-    let upload = move |_| {
-        if busy() || pending().is_empty() {
+    let upload = move |requested: Option<Uuid>| {
+        if busy() || !loaded() || pending().is_empty() {
+            return;
+        }
+        let selected: Vec<_> = pending()
+            .into_iter()
+            .filter(|file| requested.is_none_or(|id| id == file.request_id))
+            .collect();
+        if selected.is_empty() {
             return;
         }
         busy.set(true);
@@ -74,7 +95,7 @@ pub fn SubmissionFiles(
         spawn(async move {
             #[cfg(target_arch = "wasm32")]
             {
-                while let Some(mut file) = pending().first().cloned() {
+                for file in selected {
                     use sha2::{Digest, Sha256};
                     let intent = AttachmentIntent {
                         assignment_id,
@@ -85,6 +106,7 @@ pub fn SubmissionFiles(
                         sha256: format!("{:x}", Sha256::digest(&file.bytes)),
                     };
                     active_upload.set(Some((file.request_id, false)));
+                    let request_id = file.request_id;
                     let reserved = match reserve_submission_attachment(intent).await {
                         Ok(value) => value,
                         Err(_) => {
@@ -94,13 +116,12 @@ pub fn SubmissionFiles(
                                     ids.push(file.request_id);
                                 }
                             });
-                            break;
+                            continue;
                         }
                     };
-                    file.reserved_id = Some(reserved.id);
                     pending.with_mut(|files| {
-                        if let Some(first) = files.first_mut() {
-                            first.reserved_id = Some(reserved.id);
+                        if let Some(item) = files.iter_mut().find(|item| item.request_id == request_id) {
+                            item.reserved_id = Some(reserved.id);
                         }
                     });
                     active_upload.set(Some((file.request_id, true)));
@@ -122,7 +143,7 @@ pub fn SubmissionFiles(
                                 ids.push(file.request_id);
                             }
                         });
-                        break;
+                        continue;
                     }
                     failed_uploads.with_mut(|ids| ids.retain(|id| *id != file.request_id));
                     pending.with_mut(|files| files.retain(|p| p.request_id != file.request_id));
@@ -133,6 +154,8 @@ pub fn SubmissionFiles(
                 loaded.set(false);
                 epoch.set(epoch() + 1);
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            let _ = selected;
             busy.set(false);
         });
     };
@@ -200,7 +223,7 @@ pub fn SubmissionFiles(
                 }
             }
             for file in pending() {
-                div { key:"{file.request_id}",class:"flex flex-wrap items-center gap-3 rounded-lg border p-3",
+                div { key:"{file.request_id}","data-testid":"submission-local-file",class:"flex flex-wrap items-center gap-3 rounded-lg border p-3",
                     bdi {class:"min-w-0 break-all", "{file.filename}"}
                     bdi {dir:"ltr", class:"text-sm", "{file.bytes.len()} B"}
                     span {role:"status", class:"text-sm",
@@ -211,12 +234,18 @@ pub fn SubmissionFiles(
                             _ => "submission.files.selected",
                         })}
                     }
-                    button {class:"et-ui-button et-ui-button--md et-ui-button--secondary",disabled:busy(),
+                    if failed_uploads().contains(&file.request_id) {
+                        button {class:"et-ui-button et-ui-button--lg et-ui-button--secondary",disabled:busy() || !loaded(),
+                            onclick:move |_| upload(Some(file.request_id)),
+                            "{locale.t(\"submission.files.retry_one\")}"
+                        }
+                    }
+                    button {class:"et-ui-button et-ui-button--lg et-ui-button--secondary",disabled:busy() || !loaded(),
                         onclick:move |_|{
                             let file=file.clone();busy.set(true);
                             spawn(async move{
                                 let removed=match file.reserved_id{Some(id)=>remove_submission_attachment(id).await.is_ok(),None=>true};
-                                if removed{pending.with_mut(|files|files.retain(|p|p.request_id!=file.request_id));loaded.set(false);epoch.set(epoch()+1);}else{error.set(true);}
+                                if removed{pending.with_mut(|files|files.retain(|p|p.request_id!=file.request_id));failed_uploads.with_mut(|ids|ids.retain(|id|*id!=file.request_id));loaded.set(false);epoch.set(epoch()+1);}else{error.set(true);}
                                 busy.set(false);
                             });
                         },
@@ -239,7 +268,7 @@ pub fn SubmissionFiles(
                                 if files.is_empty() { return; }
                                 let remote:Vec<_>=attachments().into_iter().filter(|f| !pending().iter().any(|p| p.reserved_id==Some(f.id))).collect();
                                 let bytes=files.iter().map(|f|f.size()).sum::<f64>()+pending().iter().map(|f|f.bytes.len() as f64).sum::<f64>()+remote.iter().map(|f|f.byte_size as f64).sum::<f64>();
-                                if files.len()+pending().len()+remote.len()>MAX_SUBMISSION_FILES || bytes>MAX_SUBMISSION_FILE_BYTES as f64 || files.iter().any(|f|f.size()<=0.0 || f.size()>MAX_ATTACHMENT_BYTES as f64) {error.set(true);input.set_value("");return;}
+                                if files.len()+pending().len()+remote.len()>MAX_SUBMISSION_FILES || bytes>MAX_SUBMISSION_FILE_BYTES as f64 || files.iter().any(|f|f.size()<=0.0 || f.size()>MAX_ATTACHMENT_BYTES as f64 || !matches!(f.type_().as_str(), "application/pdf" | "image/jpeg" | "image/png")) {error.set(true);input.set_value("");return;}
                                 busy.set(true);error.set(false);
                                 spawn(async move{
                                     for file in files {
@@ -256,8 +285,11 @@ pub fn SubmissionFiles(
                 }
                 label { r#for:"submission-files-picker",class:"et-ui-button et-ui-button--lg et-ui-button--secondary min-h-[44px] cursor-pointer peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-disabled:cursor-not-allowed peer-disabled:opacity-50", "{locale.t(\"submission.files.choose\")}" }
                 }
+                p {role:"status",class:"text-sm","data-testid":"submission-files-count",
+                    "{locale.t(\"submission.files.verified_count\")}: {attachments().iter().filter(|file| file.status != AttachmentStatus::Pending).count()}"
+                }
                 if !pending().is_empty() {
-                    button {class:"et-ui-button et-ui-button--lg et-ui-button--secondary",disabled:busy() || !loaded(),onclick:upload,
+                    button {class:"et-ui-button et-ui-button--lg et-ui-button--secondary",disabled:busy() || !loaded(),onclick:move |_| upload(None),
                         "{locale.t(\"submission.files.upload_selected\")} ({pending().len()})"
                     }
                     p {role:"status", "{locale.t(\"submission.files.upload_before_submit\")}"}

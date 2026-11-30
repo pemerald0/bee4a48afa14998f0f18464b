@@ -85,16 +85,33 @@ for(const scenario of cases) {
     await expect(picker).toHaveClass(/sr-only/);
     await expect(dialog.getByText(fa?'انتخاب شده؛ هنوز بارگذاری نشده':'Selected — not uploaded',{exact:true})).toHaveCount(scenario.files.length);
     if(scenario.id===4) {
+      // One upload fails before verification, a second commits but loses its
+      // response, and the third succeeds. Other files must continue independently.
       allowHttpResponse(`${root}/upload`,503);
+      let calls=0;
+      await page.route('**/api/submissions/attachments/upload?*',async route=>{
+        calls++;
+        if(calls===1) { await route.fulfill({status:503,body:'controlled failure'}); return; }
+        if(calls===2) {
+          const committed=await route.fetch();
+          expect(committed.ok()).toBeTruthy();
+          await route.fulfill({status:503,body:'controlled lost response'});
+          return;
+        }
+        await route.continue();
+      });
       try {
-        expect((await api(page).post('http://127.0.0.1:9100/__e2e/storage-mode',{data:{mode:'unavailable'}})).ok()).toBeTruthy();
         await upload.click();
-        await expect(dialog.getByRole('alert')).toContainText('متن شما حفظ شده است');
+        await expect(picker).toBeEnabled();
         await expect(text).toHaveValue(scenario.text);
-        await expect(dialog.getByText('بارگذاری تأیید نشد؛ دوباره تلاش کنید یا فایل را حذف کنید',{exact:true})).toBeVisible();
         await expect(submit).toBeDisabled();
-        await expect(upload).toBeEnabled();
-      } finally {await api(page).post('http://127.0.0.1:9100/__e2e/storage-mode',{data:{mode:'ready'}});}
+        await expect(dialog.getByTestId('submission-local-file')).toHaveCount(1);
+        await expect(dialog.getByText('بارگذاری تأیید نشد؛ دوباره تلاش کنید یا فایل را حذف کنید',{exact:true})).toBeVisible();
+        await expect(dialog.getByTestId('submission-files-count')).toContainText('2');
+        const before=await list(api(page),identityForTest.id);
+        expect(before).toHaveLength(3);
+        expect(before.filter((file:any)=>file.status==='ready')).toHaveLength(2);
+      } finally {await page.unroute('**/api/submissions/attachments/upload?*');}
     }
     let releaseList!:()=>void;
     let listReached!:()=>void;
@@ -102,7 +119,11 @@ for(const scenario of cases) {
     const reached=new Promise<void>(resolve=>{listReached=resolve;});
     await page.route('**/api/submissions/attachments/list*',async route=>{listReached();await held;await route.continue();});
     try {
-      await upload.click();
+      if(scenario.id===4) {
+        await dialog.getByRole('button',{name:'تلاش دوباره این فایل',exact:true}).click();
+      } else {
+        await upload.click();
+      }
       await reached;
       await expect(upload).toHaveCount(0);
       await expect(submit).toBeDisabled();

@@ -201,6 +201,14 @@ test('student submission is graded by the authorized teacher and appears in pers
   await receipt.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(composer).toHaveCount(0);
   await expect(assignmentCard).toContainText('Submitted');
+  await expect(assignmentCard.getByTestId('assignment-milestones').locator('[aria-current="step"]')).toContainText('Awaiting teacher review');
+  await assignmentCard.getByRole('button', { name: 'View submission', exact: true }).click();
+  const saved = page.getByTestId('accepted-submission-receipt');
+  await expect(saved).toContainText(submittedWork);
+  await expect(saved).toContainText('Accepted work is read-only');
+  await expect(saved.locator('textarea')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await endSessionForRoleSwitch(page);
 
   // The School A teacher sees that submission, records a grade, and persists feedback.
@@ -239,6 +247,12 @@ test('student submission is graded by the authorized teacher and appears in pers
   const gradesDialog = page.getByRole('dialog');
   await expect(gradesDialog).toContainText(assignmentTitle);
   await expect(gradesDialog).toContainText('91/100');
+  await page.keyboard.press('Escape');
+  await navigateWithIcon(page, 'assignment');
+  await expect(assignmentCard.getByTestId('assignment-milestones').locator('.et-assignment-milestone--complete')).toHaveCount(3);
+  await assignmentCard.getByRole('button', { name: 'View feedback', exact: true }).click();
+  await expect(page.getByRole('dialog')).toContainText('91/100');
+  await expect(page.getByRole('dialog')).toContainText(feedback);
 });
 
 test('parent sees only the authorized child enrollment @final @workflows', async ({ page }) => {

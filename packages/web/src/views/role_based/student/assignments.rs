@@ -208,6 +208,50 @@ fn AssignmentFilter(value: &'static str, label: String, filter: Signal<String>) 
     }
 }
 
+/// Milestones describe confirmed outcomes, not elapsed processing time.
+fn completed_assignment_milestones(state: StudentAssignmentPresentationState) -> usize {
+    match state {
+        StudentAssignmentPresentationState::Pending | StudentAssignmentPresentationState::Overdue => 0,
+        StudentAssignmentPresentationState::Submitted => 1,
+        StudentAssignmentPresentationState::Graded => 3,
+    }
+}
+
+#[component]
+fn AssignmentMilestones(state: StudentAssignmentPresentationState) -> Element {
+    let locale = use_locale();
+    let completed = completed_assignment_milestones(state);
+    let milestones = [
+        "student.assignments.milestone_sent",
+        "student.assignments.milestone_review",
+        "student.assignments.milestone_feedback",
+    ];
+    rsx! {
+        ol { class: "et-assignment-milestones", "aria-label": locale.t("student.assignments.milestone_title"),
+            "data-testid": "assignment-milestones",
+            for (index, key) in milestones.into_iter().enumerate() {
+                li {
+                    key: "{key}",
+                    class: if index < completed { "et-assignment-milestone et-assignment-milestone--complete" } else if index == completed { "et-assignment-milestone et-assignment-milestone--current" } else { "et-assignment-milestone" },
+                    "aria-current": if index == completed { "step" } else { "false" },
+                    span { class: "et-assignment-milestone__marker", "aria-hidden": "true",
+                        if index < completed { "✓" } else { "{index + 1}" }
+                    }
+                    div { class: "min-w-0",
+                        p { class: "font-medium", "{locale.t(key)}" }
+                        p { class: "et-assignment-milestone__status",
+                            if index < completed { "{locale.t(\"student.assignments.milestone_complete\")}" }
+                            else if index == completed && completed == 1 { "{locale.t(\"student.assignments.milestone_waiting\")}" }
+                            else if index == completed { "{locale.t(\"student.assignments.milestone_not_sent\")}" }
+                            else { "{locale.t(\"student.assignments.milestone_upcoming\")}" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[component]
 fn StudentAssignmentCard(
     assignment: StudentAssignmentInfo,
@@ -244,6 +288,7 @@ fn StudentAssignmentCard(
                     span { class: "font-medium text-green-700 dark:text-green-300", "{locale.t(\"student.assignments.grade_label\")}: {grade}" }
                 }
             }
+            AssignmentMilestones { state: presentation_state }
             button {
                 id: "student-assignment-action-{id}",
                 class: "mt-4 et-ui-button et-ui-button--md et-ui-button--primary",
@@ -377,10 +422,23 @@ fn AssignmentDetails(
 
             p { class: "text-sm text-gray-500", "{locale.t(\"student.assignments.due_label\")}: {due_date}" }
             if content_ready {
+                if matches!(submission.read().as_ref(), Some(Ok(_))) {
+                    AssignmentMilestones { state: current_state }
+                } else if matches!(submission.read().as_ref(), Some(Err(_))) {
+                    p { role: "alert", "{locale.t(\"student.assignments.receipt_load_error\")}" }
+                } else {
+                    p { role: "status", "{locale.t(\"student.assignments.details_loading\")}" }
+                }
                 if let Some(Ok(Some(saved))) = submission.read().as_ref() {
                     section { class: "space-y-2 rounded-lg border border-gray-200 p-4 dark:border-gray-700",
+                        "data-testid": "accepted-submission-receipt",
                         h4 { class: "font-medium", "{locale.t(\"student.assignments.accepted_work\")}" }
-                        p { class: "text-sm", "{locale.t(\"student.assignments.attempt_number\")}: {saved.attempt_number}" }
+                        p { class: "text-sm", "{locale.t(\"student.assignments.receipt_read_only\")}" }
+                        if let Some(Ok(state)) = eligibility.read().as_ref() {
+                            p { class: "text-sm", "{locale.t(\"student.assignments.attempt_number\")}: {saved.attempt_number} / {state.max_attempts}" }
+                        } else {
+                            p { class: "text-sm", "{locale.t(\"student.assignments.attempt_number\")}: {saved.attempt_number}" }
+                        }
                         if let Some(accepted_at) = saved.submitted_at.as_deref() {
                             p { class: "text-sm", "{locale.t(\"student.assignments.accepted_at\")}: {format_product_datetime_text(accepted_at, locale.current())}" }
                         }
@@ -751,6 +809,15 @@ mod tests {
             StudentAssignmentPresentationState::Graded,
             "graded"
         ));
+    }
+
+    #[test]
+    fn milestones_only_advance_on_confirmed_submission_or_grade() {
+        use StudentAssignmentPresentationState::*;
+        assert_eq!(completed_assignment_milestones(Pending), 0);
+        assert_eq!(completed_assignment_milestones(Overdue), 0);
+        assert_eq!(completed_assignment_milestones(Submitted), 1);
+        assert_eq!(completed_assignment_milestones(Graded), 3);
     }
 
     #[test]

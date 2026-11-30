@@ -345,7 +345,6 @@ test('upload retries, limits and incomplete finalization stay truthful @smoke @f
   expect(first).toMatchObject({attempt_number:1,accepted_file_count:1});
   expect((await request.post('/api/submissions/submit',{data:{assignment_id:id,content:'legacy stale overwrite'}})).ok()).toBeFalsy();
   const parent=id.replace('f1600000','f0600000');
-  const policy=async(expected_version:number,max_attempts:number)=>request.post('/api/assignments/update_submission_policy',{data:{assignment_id:parent,expected_version,max_attempts}});
   await page.goto('/dashboard/assignments');
   const card=page.getByText(title,{exact:true}).locator('xpath=ancestor::article[1]');
   await card.getByRole('button',{name:'View submitted work',exact:true}).click();
@@ -354,7 +353,8 @@ test('upload retries, limits and incomplete finalization stay truthful @smoke @f
   await expect(acceptedWork).toContainText('preserved answer');
   await expect(acceptedWork).toContainText('1 / 1');
   await expect(details.getByRole('button',{name:'Submit a new attempt',exact:true})).toHaveCount(0);
-  const teacherContext=await browser.newContext();
+  const teacherContext=await browser.newContext({baseURL:process.env.E2E_BASE_URL??'http://127.0.0.1:8080'});
+  const otherStudentContext=await browser.newContext({baseURL:process.env.E2E_BASE_URL??'http://127.0.0.1:8080'});
   try {
     const teacherPage=await teacherContext.newPage();
     const teacherRequest=api(teacherPage);
@@ -368,95 +368,92 @@ test('upload retries, limits and incomplete finalization stay truthful @smoke @f
     expect(canonical.ok()).toBeTruthy();
     expect(await canonical.json()).toMatchObject({max_submission_attempts:3,submission_policy_version:2});
     expect((await teacherPolicy(1,2)).ok()).toBeFalsy();
-  } finally { await teacherContext.close(); }
-  // The mounted receipt updates from canonical reads without a click or reload.
-  await expect(acceptedWork).toContainText('1 / 3',{timeout:20_000});
-  await expect(acceptedWork).toContainText('preserved answer');
-  await expect(acceptedWork.getByRole('button',{name:'Download original',exact:true})).toHaveCount(1);
-  await expect(details.getByRole('button',{name:'Submit a new attempt',exact:true})).toBeEnabled();
-  await details.getByRole('button',{name:'Submit a new attempt',exact:true}).click();
-  await expect(page.getByRole('dialog').locator('textarea')).toHaveValue('');
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  await card.getByRole('button',{name:'View submitted work',exact:true}).click();
-  await expect(acceptedWork).toContainText('preserved answer');
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  expect(await eligibility()).toMatchObject({max_attempts:3,used_attempts:1,remaining_attempts:2,can_submit:true,reason:'eligible'});
-  expect((await request.post('/api/submissions/submit',{data:{assignment_id:id,content:'legacy bypass after policy raise'}})).ok()).toBeFalsy();
-  const bad={...originals.png,name:'pretend.pdf',mimeType:'application/pdf'};result=await reserve(request,id,bad);expect(result.ok(),`${result.status()}: ${(await result.text()).slice(0,1000)}`).toBeTruthy();const badId=(await result.json()).id;
-  expect((await request.post(`${root}/upload?id=${badId}`,{data:bad.buffer,headers:{'content-type':'application/pdf'}})).status()).toBe(415);
-  expect((await request.post(`${root}/remove`,{data:{attachment_id:badId}})).ok()).toBeTruthy();
-  expect((await reserve(request,id,{...originals.pdf,name:'work.svg',mimeType:'image/svg+xml'})).ok()).toBeFalsy();
-  const oversized={input:{assignment_id:id,request_id:randomUUID(),filename:'large.pdf',media_type:'application/pdf',byte_size:10485761,sha256:'a'.repeat(64)}};
-  expect((await request.post(`${root}/reserve`,{data:oversized})).ok()).toBeFalsy();
-  // Total bytes and file count are reserved under the assignment row lock,
-  // including incomplete uploads. Failed uploads cannot evade either bound.
-  const reserved:string[]=[];
-  for(let n=0;n<2;n++) {
-    const r=await request.post(`${root}/reserve`,{data:{input:{...oversized.input,request_id:randomUUID(),filename:`large${n}.pdf`,byte_size:9*1024*1024}}});
-    expect(r.ok()).toBeTruthy();reserved.push((await r.json()).id);
+    // The mounted receipt updates from canonical reads without a click or reload.
+    await expect(acceptedWork).toContainText('1 / 3',{timeout:20_000});
+    await expect(acceptedWork).toContainText('preserved answer');
+    await expect(acceptedWork.getByRole('button',{name:'Download original',exact:true})).toHaveCount(1);
+    await expect(details.getByRole('button',{name:'Submit a new attempt',exact:true})).toBeEnabled();
+    await details.getByRole('button',{name:'Submit a new attempt',exact:true}).click();
+    await expect(page.getByRole('dialog').locator('textarea')).toHaveValue('');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await card.getByRole('button',{name:'View submitted work',exact:true}).click();
+    await expect(acceptedWork).toContainText('preserved answer');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(await eligibility()).toMatchObject({max_attempts:3,used_attempts:1,remaining_attempts:2,can_submit:true,reason:'eligible'});
+    expect((await request.post('/api/submissions/submit',{data:{assignment_id:id,content:'legacy bypass after policy raise'}})).ok()).toBeFalsy();
+    const bad={...originals.png,name:'pretend.pdf',mimeType:'application/pdf'};result=await reserve(request,id,bad);expect(result.ok(),`${result.status()}: ${(await result.text()).slice(0,1000)}`).toBeTruthy();const badId=(await result.json()).id;
+    expect((await request.post(`${root}/upload?id=${badId}`,{data:bad.buffer,headers:{'content-type':'application/pdf'}})).status()).toBe(415);
+    expect((await request.post(`${root}/remove`,{data:{attachment_id:badId}})).ok()).toBeTruthy();
+    expect((await reserve(request,id,{...originals.pdf,name:'work.svg',mimeType:'image/svg+xml'})).ok()).toBeFalsy();
+    const oversized={input:{assignment_id:id,request_id:randomUUID(),filename:'large.pdf',media_type:'application/pdf',byte_size:10485761,sha256:'a'.repeat(64)}};
+    expect((await request.post(`${root}/reserve`,{data:oversized})).ok()).toBeFalsy();
+    // Total bytes and file count are reserved under the assignment row lock,
+    // including incomplete uploads. Failed uploads cannot evade either bound.
+    const reserved:string[]=[];
+    for(let n=0;n<2;n++) {
+      const r=await request.post(`${root}/reserve`,{data:{input:{...oversized.input,request_id:randomUUID(),filename:`large${n}.pdf`,byte_size:9*1024*1024}}});
+      expect(r.ok()).toBeTruthy();reserved.push((await r.json()).id);
+    }
+    expect((await request.post(`${root}/reserve`,{data:{input:{...oversized.input,request_id:randomUUID(),byte_size:9*1024*1024}}})).ok()).toBeFalsy();
+    for(const attachment_id of reserved)expect((await request.post(`${root}/remove`,{data:{attachment_id}})).ok()).toBeTruthy();
+    for(let n=0;n<5;n++)expect((await reserve(request,id)).ok()).toBeTruthy();
+    expect((await reserve(request,id)).ok()).toBeFalsy();
+    const unsubmitted=(await list(request,id)).find((f:any)=>f.status==='pending');
+    expect(unsubmitted).toBeTruthy();
+    const otherStudentRequest=api(await otherStudentContext.newPage());
+    await login(otherStudentRequest,'e2e-student-b@example.test');
+    expect((await otherStudentRequest.post(`${root}/upload?id=${unsubmitted.id}`,{data:originals.pdf.buffer,headers:{'content-type':'application/pdf'}})).status()).toBe(403);
+    expect((await otherStudentRequest.post(`${root}/remove`,{data:{attachment_id:unsubmitted.id}})).ok()).toBeFalsy();
+    expect((await request.post(`${root}/upload?id=${unsubmitted.id}`,{data:originals.pdf.buffer,headers:{'content-type':'application/pdf'}})).ok()).toBeTruthy();
+    const objectKeys=async()=> (await request.get('http://127.0.0.1:9100/__e2e/submission-objects')).json() as Promise<string[]>;
+    expect((await objectKeys()).filter(k=>k.endsWith(`/${attachment.id}`))).toHaveLength(1);
+    expect((await objectKeys()).filter(k=>k.endsWith(`/${unsubmitted.id}`))).toHaveLength(1);
+    expect((await request.post(`${root}/remove`,{data:{attachment_id:unsubmitted.id}})).ok()).toBeTruthy();
+    await expect.poll(async()=> (await objectKeys()).filter(k=>k.endsWith(`/${unsubmitted.id}`)).length,{timeout:25_000}).toBe(0);
+    expect((await objectKeys()).filter(k=>k.endsWith(`/${attachment.id}`))).toHaveLength(1);
+    // Remove only unfinished candidate files. Accepted originals remain available.
+    for(const file of await list(request,id)){
+      if(file.status!=='submitted')expect((await request.post(`${root}/remove`,{data:{attachment_id:file.id}})).ok()).toBeTruthy();
+    }
+    const secondData={...data,content:'second accepted answer',expected_revision:first.accepted_revision,request_id:randomUUID()};
+    const second=await request.post('/api/submissions/finalize',{data:secondData});
+    expect(second.ok()).toBeTruthy();const receipt2=await second.json();
+    expect(receipt2).toMatchObject({attempt_number:2,accepted_file_count:1});
+    expect(receipt2.accepted_revision).not.toBe(first.accepted_revision);
+    expect(await eligibility()).toMatchObject({used_attempts:2,remaining_attempts:1,can_submit:true});
+    // The same request replays even after a different attempt was accepted.
+    const oldReplay=await request.post('/api/submissions/finalize',{data});
+    expect(oldReplay.ok()).toBeTruthy();expect(await oldReplay.json()).toEqual(first);
+    expect((await request.post('/api/submissions/finalize',{data:{...data,content:'changed replay'}})).ok()).toBeFalsy();
+    expect((await teacherRequest.post('/api/teacher/submissions/grade',{data:{submission_id:first.id,expected_revision:first.accepted_revision,grade:90,feedback:null}})).ok()).toBeFalsy();
+    const thirdData={...secondData,content:'third accepted answer',expected_revision:receipt2.accepted_revision,request_id:randomUUID(),attachment_ids:[]};
+    const competingData={...thirdData,content:'competing third answer',request_id:randomUUID()};
+    const [third,competing]=await Promise.all([request.post('/api/submissions/finalize',{data:thirdData}),request.post('/api/submissions/finalize',{data:competingData})]);
+    expect(Number(third.ok())+Number(competing.ok())).toBe(1);
+    const winner=third.ok()?thirdData:competingData;
+    const receipt3=await (third.ok()?third:competing).json();
+    const retry=await request.post('/api/submissions/finalize',{data:winner});expect(retry.ok()).toBeTruthy();expect(await retry.json()).toEqual(receipt3);
+    expect(receipt3).toMatchObject({attempt_number:3,accepted_file_count:0});
+    expect(await eligibility()).toMatchObject({used_attempts:3,remaining_attempts:0,can_submit:false});
+    expect((await request.post('/api/submissions/finalize',{data:{...thirdData,request_id:randomUUID(),expected_revision:receipt3.accepted_revision}})).ok()).toBeFalsy();
+    expect((await list(request,id))).toHaveLength(0);
+    expect(await (await request.get(`${root}/download`,{params:{id:attachment.id}})).body()).toEqual(originals.pdf.buffer);
+    const lowered=await teacherPolicy(2,1);expect(lowered.ok()).toBeTruthy();
+    expect(await eligibility()).toMatchObject({max_attempts:1,used_attempts:3,remaining_attempts:0,can_submit:false});
+    saved=await request.post('/api/submissions/get_for_assignment',{data:{assignment_id:id}});
+    expect(saved.ok()).toBeTruthy();expect(await saved.json()).toMatchObject({content:winner.content,attempt_number:3,accepted_file_count:0});
+    const official=await teacherRequest.post('/api/teacher/submissions/grade',{data:{submission_id:receipt3.id,expected_revision:receipt3.accepted_revision,grade:90,feedback:'Reviewed latest attempt'}});
+    expect(official.ok()).toBeTruthy();
+    expect((await teacherPolicy(3,4)).ok()).toBeTruthy();
+    expect(await eligibility()).toMatchObject({max_attempts:4,used_attempts:3,remaining_attempts:1,can_submit:false,graded:true,reason:'graded'});
+    expect((await reserve(request,id)).ok()).toBeFalsy();
+    expect((await request.post('/api/submissions/finalize',{data:{...winner,request_id:randomUUID(),expected_revision:receipt3.accepted_revision}})).ok()).toBeFalsy();
+  } finally {
+    await otherStudentContext.close();
+    await teacherContext.close();
   }
-  expect((await request.post(`${root}/reserve`,{data:{input:{...oversized.input,request_id:randomUUID(),byte_size:9*1024*1024}}})).ok()).toBeFalsy();
-  for(const attachment_id of reserved)expect((await request.post(`${root}/remove`,{data:{attachment_id}})).ok()).toBeTruthy();
-  for(let n=0;n<5;n++)expect((await reserve(request,id)).ok()).toBeTruthy();
-  expect((await reserve(request,id)).ok()).toBeFalsy();
-  const unsubmitted=(await list(request,id)).find((f:any)=>f.status==='pending');
-  expect(unsubmitted).toBeTruthy();
-  await login(request,'e2e-student-b@example.test');
-  expect((await request.post(`${root}/upload?id=${unsubmitted.id}`,{data:originals.pdf.buffer,headers:{'content-type':'application/pdf'}})).status()).toBe(403);
-  expect((await request.post(`${root}/remove`,{data:{attachment_id:unsubmitted.id}})).ok()).toBeFalsy();
-  await login(request);
-  expect((await request.post(`${root}/upload?id=${unsubmitted.id}`,{data:originals.pdf.buffer,headers:{'content-type':'application/pdf'}})).ok()).toBeTruthy();
-  const objectKeys=async()=> (await request.get('http://127.0.0.1:9100/__e2e/submission-objects')).json() as Promise<string[]>;
-  expect((await objectKeys()).filter(k=>k.endsWith(`/${attachment.id}`))).toHaveLength(1);
-  expect((await objectKeys()).filter(k=>k.endsWith(`/${unsubmitted.id}`))).toHaveLength(1);
-  expect((await request.post(`${root}/remove`,{data:{attachment_id:unsubmitted.id}})).ok()).toBeTruthy();
-  await expect.poll(async()=> (await objectKeys()).filter(k=>k.endsWith(`/${unsubmitted.id}`)).length,{timeout:25_000}).toBe(0);
-  expect((await objectKeys()).filter(k=>k.endsWith(`/${attachment.id}`))).toHaveLength(1);
-  // Remove only unfinished candidate files. Accepted originals remain available.
-  for(const file of await list(request,id)){
-    if(file.status!=='submitted')expect((await request.post(`${root}/remove`,{data:{attachment_id:file.id}})).ok()).toBeTruthy();
-  }
-  const secondData={...data,content:'second accepted answer',expected_revision:first.accepted_revision,request_id:randomUUID()};
-  const second=await request.post('/api/submissions/finalize',{data:secondData});
-  expect(second.ok()).toBeTruthy();const receipt2=await second.json();
-  expect(receipt2).toMatchObject({attempt_number:2,accepted_file_count:1});
-  expect(receipt2.accepted_revision).not.toBe(first.accepted_revision);
-  expect(await eligibility()).toMatchObject({used_attempts:2,remaining_attempts:1,can_submit:true});
-  // The same request replays even after a different attempt was accepted.
-  const oldReplay=await request.post('/api/submissions/finalize',{data});
-  expect(oldReplay.ok()).toBeTruthy();expect(await oldReplay.json()).toEqual(first);
-  expect((await request.post('/api/submissions/finalize',{data:{...data,content:'changed replay'}})).ok()).toBeFalsy();
-  await login(request,'e2e-attachment-teacher@example.test');
-  expect((await request.post('/api/teacher/submissions/grade',{data:{submission_id:first.id,expected_revision:first.accepted_revision,grade:90,feedback:null}})).ok()).toBeFalsy();
-  await login(request);
-  const thirdData={...secondData,content:'third accepted answer',expected_revision:receipt2.accepted_revision,request_id:randomUUID(),attachment_ids:[]};
-  const competingData={...thirdData,content:'competing third answer',request_id:randomUUID()};
-  const [third,competing]=await Promise.all([request.post('/api/submissions/finalize',{data:thirdData}),request.post('/api/submissions/finalize',{data:competingData})]);
-  expect(Number(third.ok())+Number(competing.ok())).toBe(1);
-  const winner=third.ok()?thirdData:competingData;
-  const receipt3=await (third.ok()?third:competing).json();
-  const retry=await request.post('/api/submissions/finalize',{data:winner});expect(retry.ok()).toBeTruthy();expect(await retry.json()).toEqual(receipt3);
-  expect(receipt3).toMatchObject({attempt_number:3,accepted_file_count:0});
-  expect(await eligibility()).toMatchObject({used_attempts:3,remaining_attempts:0,can_submit:false});
-  expect((await request.post('/api/submissions/finalize',{data:{...thirdData,request_id:randomUUID(),expected_revision:receipt3.accepted_revision}})).ok()).toBeFalsy();
-  expect((await list(request,id))).toHaveLength(0);
-  expect(await (await request.get(`${root}/download`,{params:{id:attachment.id}})).body()).toEqual(originals.pdf.buffer);
-  await login(request,'e2e-attachment-teacher@example.test');
-  const lowered=await policy(2,1);expect(lowered.ok()).toBeTruthy();
-  await login(request);
-  expect(await eligibility()).toMatchObject({max_attempts:1,used_attempts:3,remaining_attempts:0,can_submit:false});
-  saved=await request.post('/api/submissions/get_for_assignment',{data:{assignment_id:id}});
-  expect(saved.ok()).toBeTruthy();expect(await saved.json()).toMatchObject({content:winner.content,attempt_number:3,accepted_file_count:0});
-  await login(request,'e2e-attachment-teacher@example.test');
-  const official=await request.post('/api/teacher/submissions/grade',{data:{submission_id:receipt3.id,expected_revision:receipt3.accepted_revision,grade:90,feedback:'Reviewed latest attempt'}});
-  expect(official.ok()).toBeTruthy();
-  expect((await policy(3,4)).ok()).toBeTruthy();
-  await login(request);
-  expect(await eligibility()).toMatchObject({max_attempts:4,used_attempts:3,remaining_attempts:1,can_submit:false,graded:true,reason:'graded'});
-  expect((await reserve(request,id)).ok()).toBeFalsy();
-  expect((await request.post('/api/submissions/finalize',{data:{...winner,request_id:randomUUID(),expected_revision:receipt3.accepted_revision}})).ok()).toBeFalsy();
 });
 
 test('simultaneous finalize, grade and policy reduction serialize accepted work @smoke @final @student @teacher @workflow-truth',async({page,browser},info)=>{

@@ -229,6 +229,7 @@ for(const scenario of cases) {
     const visibleReceipt=dialog.getByTestId('submission-receipt');
     await expect(visibleReceipt).toBeVisible();
     await expect(visibleReceipt).toContainText(fa?'ارسال شد!':'Sent!');
+    await expect(visibleReceipt.locator('#submission-receipt-heading')).toBeFocused();
     expect(receipt.accepted_file_count).toBe(scenario.files.length);
     await expect(visibleReceipt).toContainText(String(receipt.accepted_file_count));
     await visibleReceipt.getByRole('button',{name:fa?'بستن':'Close',exact:true}).click();
@@ -242,6 +243,22 @@ for(const scenario of cases) {
       expect(downloaded.headers()['cache-control']).toContain('no-store');
       expect(await downloaded.body()).toEqual(source.buffer);
     }
+    // Reconstruct the accepted receipt after a complete document reload.
+    await page.reload();
+    const reopenedCard=page.getByText(identityForTest.title,{exact:true}).locator('xpath=ancestor::article[1]');
+    await expect(reopenedCard.getByTestId('assignment-milestones').locator('.et-assignment-milestone--complete')).toHaveCount(1);
+    await reopenedCard.getByRole('button',{name:fa?'مشاهده کار ارسال‌شده':'View submitted work',exact:true}).click();
+    const persisted=page.getByTestId('accepted-submission-receipt');
+    await expect(persisted).toBeVisible();
+    await expect(persisted).toContainText('1 / 1');
+    await expect(persisted).toContainText(fa?`تعداد فایل‌های پذیرفته‌شده: ${files.length}`:`Accepted originals: ${files.length}`);
+    await expect(persisted.getByRole('button',{name:fa?'دریافت اصل فایل':'Download original',exact:true})).toHaveCount(files.length);
+    await expect(page.getByRole('dialog').getByRole('button',{name:fa?'ارسال دوباره':'Submit a new attempt',exact:true})).toHaveCount(0);
+    await expect(persisted.locator('textarea')).toHaveCount(0);
+    if(scenario.text) await expect(persisted).toContainText(scenario.text);
+    await info.attach(`accepted-receipt-${scenario.locale}-${info.project.name}`,{body:await page.getByRole('dialog').screenshot({animations:'disabled'}),contentType:'image/png'});
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
     await login(api(page),'e2e-attachment-teacher@example.test');
     const teacherFiles=await list(api(page),identityForTest.id);expect(teacherFiles).toHaveLength(files.length);
     expect((await api(page).get(`${root}/download`,{params:{id:files[0].id}})).ok()).toBeTruthy();

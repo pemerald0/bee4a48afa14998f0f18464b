@@ -44,7 +44,19 @@ pub fn StudentAssignments() -> Element {
     let mut filter = use_signal(|| "all".to_string());
     let mut modal = use_signal(|| AssignmentModal::None);
     let mut return_assignment_focus = use_signal(|| None::<String>);
-    let mut resource = use_resource(move || async move { get_student_assignments().await });
+    let mut refreshing = use_signal(|| true);
+    let mut resource = use_resource(move || async move {
+        let result = get_student_assignments().await;
+        refreshing.set(false);
+        result
+    });
+    let refresh = Callback::new(move |_: ()| {
+        if !refreshing() && modal() == AssignmentModal::None {
+            refreshing.set(true);
+            resource.restart();
+        }
+    });
+    use_assignment_focus_refresh(refresh);
 
     use_effect(move || {
         if modal() == AssignmentModal::None && resource.read().is_some() {
@@ -84,6 +96,12 @@ pub fn StudentAssignments() -> Element {
                 AssignmentFilter { value: "graded", label: locale.t("student.assignments.filter_graded"), filter }
             }
 
+            div { class: "flex flex-wrap items-center gap-2",
+                button { class: "et-ui-button et-ui-button--lg et-ui-button--secondary", disabled: refreshing(), onclick: move |_| refresh.call(()), "{locale.t(\"common.refresh\")}" }
+                if refreshing() {
+                    p { role: "status", "{locale.t(\"student.assignments.details_loading\")}" }
+                }
+            }
             match resource.read().as_ref() {
                 None => rsx! { AssignmentSkeletonList {} },
                 Some(Err(_)) => rsx! {
@@ -91,7 +109,7 @@ pub fn StudentAssignments() -> Element {
                         p { "{locale.t(\"student.assignments.load_error\")}" }
                         button {
                             class: "et-inline-action mt-3",
-                            onclick: move |_| resource.restart(),
+                            onclick: move |_| refresh.call(()),
                             "{locale.t(\"student.assignments.try_again\")}"
                         }
                     }
@@ -145,7 +163,10 @@ pub fn StudentAssignments() -> Element {
                     AssignmentDetailModal {
                         assignment_id: id,
                         presentation_state,
-                        on_close: move |_| modal.set(AssignmentModal::None),
+                        on_close: move |_| {
+                            modal.set(AssignmentModal::None);
+                            refresh.call(());
+                        },
                         on_work: move |id| modal.set(AssignmentModal::Work(id)),
                     }
                 },
@@ -154,11 +175,11 @@ pub fn StudentAssignments() -> Element {
                         assignment_id: id,
                         on_close: move |_| {
                             modal.set(AssignmentModal::None);
-                            resource.restart();
+                            refresh.call(());
                         },
                         on_saved: move |_| {
                             modal.set(AssignmentModal::None);
-                            resource.restart();
+                            refresh.call(());
                         }
                     }
                 },
@@ -166,6 +187,33 @@ pub fn StudentAssignments() -> Element {
             }
         }
     }
+}
+
+/// Refresh only the currently mounted read-only view, never an open editor.
+fn use_assignment_focus_refresh(refresh: Callback<()>) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::{closure::Closure, JsCast};
+        let listener = use_hook(move || {
+            let window = web_sys::window()?;
+            let callback = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
+                refresh.call(());
+            });
+            window
+                .add_event_listener_with_callback("focus", callback.as_ref().unchecked_ref())
+                .ok()?;
+            Some(std::rc::Rc::new((window, callback)))
+        });
+        use_drop(move || {
+            if let Some(listener) = listener {
+                let (window, callback) = listener.as_ref();
+                let _ = window
+                    .remove_event_listener_with_callback("focus", callback.as_ref().unchecked_ref());
+            }
+        });
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = refresh;
 }
 
 fn assignment_matches_filter(state: StudentAssignmentPresentationState, filter: &str) -> bool {
@@ -211,7 +259,8 @@ fn AssignmentFilter(value: &'static str, label: String, filter: Signal<String>) 
 /// Milestones describe confirmed outcomes, not elapsed processing time.
 fn completed_assignment_milestones(state: StudentAssignmentPresentationState) -> usize {
     match state {
-        StudentAssignmentPresentationState::Pending | StudentAssignmentPresentationState::Overdue => 0,
+        StudentAssignmentPresentationState::Pending
+        | StudentAssignmentPresentationState::Overdue => 0,
         StudentAssignmentPresentationState::Submitted => 1,
         StudentAssignmentPresentationState::Graded => 3,
     }
@@ -323,10 +372,22 @@ fn AssignmentDetailModal(
     let locale = use_locale();
     let id_for_fetch = assignment_id.clone();
     let id_for_work = assignment_id.clone();
-    let details = use_resource(move || {
+    let mut refreshing = use_signal(|| true);
+    let mut details = use_resource(move || {
         let id = id_for_fetch.clone();
-        async move { get_personalized_assignment(id).await }
+        async move {
+            let result = get_personalized_assignment(id).await;
+            refreshing.set(false);
+            result
+        }
     });
+    let refresh = Callback::new(move |_: ()| {
+        if !refreshing() {
+            refreshing.set(true);
+            details.restart();
+        }
+    });
+    use_assignment_focus_refresh(refresh);
 
     rsx! {
         Modal {
@@ -334,6 +395,12 @@ fn AssignmentDetailModal(
             open: true,
             on_close: move |_| on_close.call(()),
             children: rsx! {
+                div { class: "flex flex-wrap items-center gap-2",
+                    button { class: "et-ui-button et-ui-button--lg et-ui-button--secondary", disabled: refreshing(), onclick: move |_| refresh.call(()), "data-testid": "refresh-assignment-details", "{locale.t(\"common.refresh\")}" }
+                }
+                if refreshing() {
+                    p { role: "status", "{locale.t(\"student.assignments.details_loading\")}" }
+                } else {
                 match details.read().as_ref() {
                     None => rsx! { p { class: "py-8 text-center text-gray-500", "{locale.t(\"student.assignments.details_loading\")}" } },
                     Some(Err(_)) => rsx! { p { class: "py-8 text-center text-red-600", "{locale.t(\"student.assignments.details_load_error\")}" } },
@@ -345,6 +412,7 @@ fn AssignmentDetailModal(
                             on_work: move |_| on_work.call(id_for_work.clone()),
                         }
                     },
+                }
                 }
             }
         }
@@ -372,15 +440,20 @@ fn AssignmentDetails(
         submission.read().as_ref(),
         Some(Ok(Some(saved))) if saved.grade.is_some()
     );
-    let current_state = if latest_is_graded
-        || matches!(eligibility.read().as_ref(), Some(Ok(state)) if state.graded)
-    {
+    let current_state = if latest_is_graded {
         StudentAssignmentPresentationState::Graded
     } else if matches!(submission.read().as_ref(), Some(Ok(Some(_)))) {
         StudentAssignmentPresentationState::Submitted
+    } else if matches!(submission.read().as_ref(), Some(Ok(None))) {
+        if item.due_at < chrono::Utc::now() {
+            StudentAssignmentPresentationState::Overdue
+        } else {
+            StudentAssignmentPresentationState::Pending
+        }
     } else {
         presentation_state
     };
+    let submission_confirmed = matches!(submission.read().as_ref(), Some(Ok(_)));
     let status = assignment_status_label(current_state.display_name(), locale.current());
     let due_date = format_product_date(item.due_at, locale.current());
 
@@ -421,6 +494,9 @@ fn AssignmentDetails(
             }
 
             p { class: "text-sm text-gray-500", "{locale.t(\"student.assignments.due_label\")}: {due_date}" }
+            if item.due_at < chrono::Utc::now() {
+                p { class: "text-sm font-medium", "{locale.t(\"student.assignments.due_passed\")}" }
+            }
             if content_ready {
                 if matches!(submission.read().as_ref(), Some(Ok(_))) {
                     AssignmentMilestones { state: current_state }
@@ -472,7 +548,9 @@ fn AssignmentDetails(
                         div { class: "space-y-2 rounded-lg border border-gray-200 p-4 dark:border-gray-700",
                             p { class: "text-sm", "{locale.t(\"student.assignments.attempts_used\")}: {state.used_attempts} / {state.max_attempts}" }
                             p { class: "text-sm", "{locale.t(\"student.assignments.attempts_remaining\")}: {state.remaining_attempts}" }
-                            if state.can_submit && current_state != StudentAssignmentPresentationState::Graded {
+                            if !submission_confirmed {
+                                p { role: "status", "{locale.t(\"student.assignments.receipt_check_required\")}" }
+                            } else if state.can_submit && current_state != StudentAssignmentPresentationState::Graded {
                                 button {
                                     class: "min-h-[44px] et-ui-button et-ui-button--md et-ui-button--primary",
                                     onclick: move |_| on_work.call(()),
@@ -507,6 +585,21 @@ fn AssignmentWorkModal(
     let mut content = use_signal(String::new);
     let mut initialized = use_signal(|| false);
     let mut receipt = use_signal(|| None::<SubmissionResponse>);
+    use_effect(move || {
+        if receipt().is_some() {
+            #[cfg(target_arch = "wasm32")]
+            {
+                use wasm_bindgen::JsCast;
+                if let Some(heading) = web_sys::window()
+                    .and_then(|window| window.document())
+                    .and_then(|document| document.get_element_by_id("submission-receipt-heading"))
+                    .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
+                {
+                    let _ = heading.focus();
+                }
+            }
+        }
+    });
     let mut unconfirmed = use_signal(|| false);
     let mut finalizing = use_signal(|| false);
     let id_for_context = assignment_id.clone();
@@ -672,7 +765,7 @@ fn AssignmentWorkModal(
                 div { class: "et-submission-composer min-w-0 space-y-5",
                     if let Some(accepted) = receipt() {
                         section { class: "space-y-3 rounded-xl border border-gray-200 p-4 dark:border-gray-700", role: "status", "data-testid": "submission-receipt",
-                            h3 { class: "text-xl font-semibold", "{locale.t(\"student.assignments.composer_sent\")}" }
+                            h3 { id: "submission-receipt-heading", tabindex: "-1", class: "text-xl font-semibold", "{locale.t(\"student.assignments.composer_sent\")}" }
                             p { "{locale.t(\"student.assignments.composer_received\")}" }
                             p { "{locale.t(\"student.assignments.attempt_number\")}: {accepted.attempt_number}" }
                             if let Some(timestamp) = accepted.submitted_at.as_deref() {

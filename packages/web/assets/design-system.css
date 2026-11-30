@@ -795,3 +795,7 @@ body {
 .et-assignment-milestone--current .et-assignment-milestone__marker { color: var(--et-color-primary); background: var(--et-color-primary-soft); border-color: var(--et-color-primary); }
 .et-assignment-milestone__status { color: var(--et-color-text-muted); font-size: var(--et-font-xs); }
 @media (max-width: 640px) { .et-assignment-milestones { grid-template-columns: minmax(0, 1fr); } }
+
+.et-assignment-milestone__marker { transition: background-color 180ms ease, border-color 180ms ease; }
+@media (prefers-reduced-motion: reduce) { .et-assignment-milestone__marker { transition: none; } }
+#submission-receipt-heading:focus-visible { outline: 2px solid var(--et-color-focus); outline-offset: 4px; }

@@ -202,7 +202,7 @@ test('student submission is graded by the authorized teacher and appears in pers
   await expect(composer).toHaveCount(0);
   await expect(assignmentCard).toContainText('Submitted');
   await expect(assignmentCard.getByTestId('assignment-milestones').locator('[aria-current="step"]')).toContainText('Awaiting teacher review');
-  await assignmentCard.getByRole('button', { name: 'View submission', exact: true }).click();
+  await assignmentCard.getByRole('button', { name: 'View submitted work', exact: true }).click();
   const saved = page.getByTestId('accepted-submission-receipt');
   await expect(saved).toContainText(submittedWork);
   await expect(saved).toContainText('Accepted work is read-only');

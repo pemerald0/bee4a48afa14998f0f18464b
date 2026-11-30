@@ -518,7 +518,10 @@ fn AssignmentDetailModal(
     });
     let poll_failed = use_memo(move || {
         !refreshing()
-            && matches!(details.read().as_ref(), Some(Err(_)) | Some(Ok(Some((_, None, _)))) | Some(Ok(Some((_, _, None)))))
+            && matches!(
+                details.read().as_ref(),
+                Some(Err(_)) | Some(Ok(Some((_, None, _)))) | Some(Ok(Some((_, _, None))))
+            )
     });
     use_assignment_status_poll(poll_active, poll_failed, refresh);
 

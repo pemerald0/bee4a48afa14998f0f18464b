@@ -6,7 +6,7 @@ use api::server_functions::ai_grading_decision_functions::{
     review_teacher_ai_grading_suggestion, AiGradingDecision,
 };
 use api::server_functions::ai_grading_rubric_functions::{
-    approve_teacher_grading_rubric, get_teacher_grading_rubric,
+    approve_teacher_grading_rubric, get_teacher_grading_rubric, revoke_teacher_grading_rubric,
 };
 use api::server_functions::ai_grading_suggestion_functions::{
     generate_teacher_grading_suggestion, get_current_teacher_grading_suggestion,
@@ -89,6 +89,7 @@ pub(super) fn AiGradingPanel(
         .filter_map(|row| parse_points(&row.points))
         .sum();
     let mut busy = use_signal(|| false);
+    let mut confirm_publish = use_signal(|| None::<Uuid>);
     let mut notice = use_signal(|| None::<String>);
     // Explicitly restart the resource once after each completed mutation.
     // Combining a reactive revision increment with restart() schedules two
@@ -122,6 +123,45 @@ pub(super) fn AiGradingPanel(
                 "{locale.t(\"ai_grading.heading\")}"
             }
             p { class: "text-sm text-gray-600 dark:text-gray-300", "{locale.t(\"ai_grading.description\")}" }
+
+            if let Some(approved) = rubric.clone().filter(|_| !read_failed) {
+                div { class: "rounded-xl border border-gray-200 dark:border-gray-700 p-3 space-y-2", "data-testid": "approved-rubric",
+                    h5 { class: "font-semibold", "{locale.t(\"ai_grading.approved_rubric\")}: {approved.grade_scale}" }
+                    for criterion in approved.criteria.iter() {
+                        p { key: "{criterion.criterion_id}", class: "text-sm break-words",
+                            "{criterion.criterion_id}: {criterion.possible_points:.2}"
+                        }
+                    }
+                    button {
+                        class: "et-ui-button et-ui-button--md et-ui-button--secondary min-h-[44px]",
+                        disabled: busy(),
+                        onclick: move |_| {
+                            if busy() { return; }
+                            busy.set(true);
+                            notice.set(None);
+                            confirm_publish.set(None);
+                            let approval = approved.clone();
+                            spawn(async move {
+                                let result = revoke_teacher_grading_rubric(approval.id).await;
+                                if matches!(result, Ok(true)) {
+                                    let draft: Vec<_> = approval.criteria.iter().enumerate().map(|(index, criterion)| RubricRow {
+                                        key: index as u32,
+                                        label: criterion.criterion_id.clone(),
+                                        points: criterion.possible_points.to_string(),
+                                    }).collect();
+                                    next_key.set(draft.len() as u32);
+                                    rows.set(draft);
+                                } else {
+                                    notice.set(Some(locale.t("ai_grading.failed")));
+                                }
+                                evidence.restart();
+                                busy.set(false);
+                            });
+                        },
+                        "{locale.t(\"ai_grading.revoke_edit\")}"
+                    }
+                }
+            }
 
             if loading {
                 p { class: "text-sm text-gray-500", "{locale.t(\"common.loading\")}" }
@@ -243,25 +283,49 @@ pub(super) fn AiGradingPanel(
                             p { class: "text-xs text-gray-600 dark:text-gray-300", "{scored.evidence}" }
                         }
                     }
+                    if confirm_publish() == Some(stored.id) {
+                        div { class: "rounded-xl border border-gray-300 dark:border-gray-600 p-3 space-y-2", "data-testid": "confirm-ai-publication",
+                            p { class: "text-sm font-medium", "{locale.t(\"ai_grading.confirm_body\")}" }
+                            div { class: "flex flex-wrap gap-2",
+                                button {
+                                    class: "et-ui-button et-ui-button--md et-ui-button--secondary min-h-[44px]",
+                                    disabled: busy(),
+                                    onclick: move |_| confirm_publish.set(None),
+                                    "{locale.t(\"common.cancel\")}"
+                                }
+                                button {
+                                    class: "et-ui-button et-ui-button--md et-ui-button--primary min-h-[44px]",
+                                    "data-testid": "confirm-ai-publish",
+                                    disabled: busy(),
+                                    onclick: move |_| {
+                                        if busy() || confirm_publish() != Some(stored.id) { return; }
+                                        busy.set(true);
+                                        confirm_publish.set(None);
+                                        notice.set(None);
+                                        let id = stored.id;
+                                        let graded = on_graded.clone();
+                                        spawn(async move {
+                                            let result = review_teacher_ai_grading_suggestion(id, AiGradingDecision::Accept).await;
+                                            if matches!(result, Ok(true)) {
+                                                graded.call(());
+                                            } else {
+                                                notice.set(Some(locale.t("ai_grading.failed")));
+                                                evidence.restart();
+                                                busy.set(false);
+                                            }
+                                        });
+                                    },
+                                    "{locale.t(\"ai_grading.confirm_publish\")}"
+                                }
+                            }
+                        }
+                    } else {
                     div { class: "flex gap-2 flex-wrap",
                         button {
                             class: "rounded-xl px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold disabled:opacity-50",
                             disabled: busy(),
                             onclick: move |_| {
-                                busy.set(true);
-                                notice.set(None);
-                                let id = stored.id;
-                                let graded = on_graded.clone();
-                                spawn(async move {
-                                    let result = review_teacher_ai_grading_suggestion(id, AiGradingDecision::Accept).await;
-                                    busy.set(false);
-                                    if matches!(result, Ok(true)) {
-                                        graded.call(());
-                                    } else {
-                                        notice.set(Some(locale.t("ai_grading.failed")));
-                                        evidence.restart();
-                                    }
-                                });
+                                if !busy() { confirm_publish.set(Some(stored.id)); }
                             },
                             "{locale.t(\"ai_grading.accept\")}"
                         }
@@ -286,6 +350,7 @@ pub(super) fn AiGradingPanel(
                             "{locale.t(\"ai_grading.reject\")}"
                         }
                     }
+                    }
                 }
             } else {
                 p { class: "text-sm text-gray-600 dark:text-gray-300",
@@ -300,8 +365,20 @@ pub(super) fn AiGradingPanel(
                         spawn(async move {
                             let result = generate_teacher_grading_suggestion(submission_id).await;
                             busy.set(false);
-                            if result.is_err() {
-                                notice.set(Some(locale.t("ai_grading.failed")));
+                            if let Err(error) = result {
+                                let detail = error.to_string();
+                                let key = if detail.contains("grading.pdf_school_disabled") {
+                                    "ai_grading.school_disabled"
+                                } else if detail.contains("grading.pdf_budget_exhausted") {
+                                    "ai_grading.budget_exhausted"
+                                } else if detail.contains("grading.text_required") {
+                                    "ai_grading.unsupported_input"
+                                } else if detail.contains("grading.stale_submission") || detail.contains("grading.rubric_conflict") || detail.contains("grading.rubric_revoked") {
+                                    "ai_grading.stale"
+                                } else {
+                                    "ai_grading.failed"
+                                };
+                                notice.set(Some(locale.t(key)));
                             }
                             evidence.restart();
                         });

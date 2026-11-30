@@ -111,6 +111,10 @@ test('teacher alone publishes synthetic AI suggestion; linked Parent and Student
       ? 'Accept & publish grade'
       : 'رد پیشنهاد',
   }).click();
+  if (action === 'accept') {
+    await expect(panel.getByTestId('confirm-ai-publication')).toBeVisible();
+    await panel.getByTestId('confirm-ai-publish').click();
+  }
   const review = await reviewResponsePromise;
   expect(review.ok(), `Teacher ${action} failed: ${review.status()}`).toBeTruthy();
   expect(await review.json()).toBe(true);

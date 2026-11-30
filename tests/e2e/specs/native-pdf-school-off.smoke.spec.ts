@@ -166,7 +166,7 @@ test('student PDF and teacher-approved rubric cannot bypass disabled school infe
   const denial = await denied;
   expect(await denial.text()).toContain('grading.pdf_school_disabled');
   await expect(panel.getByRole('status')).toContainText(
-    locale === 'fa' ? 'عملیات تصحیح هوشمند انجام نشد' : 'The AI grading request could not be completed',
+    locale === 'fa' ? 'مدرسه مجوز تصحیح PDF را ندارد' : 'PDF grading is not approved for this school',
   );
   await expect(panel.getByRole('button', {
     name: locale === 'fa' ? 'تأیید و انتشار نمره' : 'Accept & publish grade',

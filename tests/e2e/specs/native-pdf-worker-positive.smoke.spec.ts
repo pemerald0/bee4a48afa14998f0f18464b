@@ -184,6 +184,10 @@ test('synthetic original PDF flows through real queue/worker and Teacher decisio
   await panel.getByRole('button', {
     name: action === 'accept' ? 'Accept & publish grade' : 'رد پیشنهاد',
   }).click();
+  if (action === 'accept') {
+    await expect(panel.getByTestId('confirm-ai-publication')).toBeVisible();
+    await panel.getByTestId('confirm-ai-publish').click();
+  }
   const decision = await review;
   expect(decision.ok(), `Teacher ${action}: ${decision.status()}`).toBeTruthy();
   expect(await decision.json()).toBe(true);

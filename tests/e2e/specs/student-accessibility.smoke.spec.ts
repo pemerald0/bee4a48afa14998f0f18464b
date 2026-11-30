@@ -105,7 +105,32 @@ for (const scenario of [
     await page.keyboard.press('Tab');
     await expect(editor).toBeFocused();
 
+    const picker = dialog.getByLabel(scenario.locale === 'fa' ? 'انتخاب فایل‌ها' : 'Choose files', { exact: true });
+    await expect(picker).toBeEnabled();
+    await page.keyboard.press('Tab');
+    await expect(picker).toBeFocused();
+    const label = dialog.locator('label[for="submission-files-picker"]');
+    const labelBox = await label.boundingBox();
+    expect(labelBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+
+    // Reflow at the project's narrow viewport and reduced motion. No data
+    // mutation is performed by this read-only journey.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    for (const width of [320, 375, 430, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      const footer = dialog.locator('.et-submission-composer__footer');
+      await expect(footer).toBeVisible();
+      const send = footer.getByRole('button', { name: scenario.locale === 'fa' ? 'ارسال تکلیف' : 'Send assignment', exact: true });
+      await expect(send).toBeDisabled();
+      const sendBox = await send.boundingBox();
+      expect(sendBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+      expect(sendBox?.x ?? -1).toBeGreaterThanOrEqual(0);
+      expect((sendBox?.x ?? 0) + (sendBox?.width ?? 0)).toBeLessThanOrEqual(width + 1);
+      expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBeTruthy();
+      await expectNoSeriousAxeViolations(page, '[role="dialog"]');
+    }
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(card.getByRole('button', { name: scenario.start, exact: true })).toBeFocused();
   });
 }

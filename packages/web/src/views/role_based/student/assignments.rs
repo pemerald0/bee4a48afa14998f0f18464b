@@ -43,7 +43,33 @@ pub fn StudentAssignments() -> Element {
     let locale = use_locale();
     let mut filter = use_signal(|| "all".to_string());
     let mut modal = use_signal(|| AssignmentModal::None);
+    let mut return_assignment_focus = use_signal(|| None::<String>);
     let mut resource = use_resource(move || async move { get_student_assignments().await });
+
+    use_effect(move || {
+        if modal() == AssignmentModal::None && resource.read().is_some() {
+            if let Some(id) = return_assignment_focus() {
+                #[cfg(target_arch = "wasm32")]
+                {
+                    use wasm_bindgen::JsCast;
+                    if let Some(element) = web_sys::window()
+                        .and_then(|window| window.document())
+                        .and_then(|document| {
+                            document.get_element_by_id(&id).or_else(|| {
+                                document.get_element_by_id(&format!("student-assignment-filter-{}", filter()))
+                            })
+                        })
+                        .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
+                    {
+                        let _ = element.focus();
+                    }
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                let _ = id;
+                return_assignment_focus.set(None);
+            }
+        }
+    });
 
     rsx! {
         div { class: "et-student-assignments space-y-6",
@@ -99,7 +125,10 @@ pub fn StudentAssignments() -> Element {
                                 for assignment in visible {
                                     StudentAssignmentCard {
                                         assignment,
-                                        on_open: move |(id, state)| modal.set(AssignmentModal::Details(id, state)),
+                                        on_open: move |(id, state)| {
+                                            return_assignment_focus.set(Some(format!("student-assignment-action-{id}")));
+                                            modal.set(AssignmentModal::Details(id, state));
+                                        },
                                     }
                                 }
                             }
@@ -162,6 +191,7 @@ fn AssignmentFilter(value: &'static str, label: String, filter: Signal<String>) 
     let active = filter() == value;
     rsx! {
         button {
+            id: "student-assignment-filter-{value}",
             class: if active {
                 "et-ui-button et-ui-button--md et-ui-button--primary"
             } else {
@@ -212,6 +242,7 @@ fn StudentAssignmentCard(
                 }
             }
             button {
+                id: "student-assignment-action-{id}",
                 class: "mt-4 et-ui-button et-ui-button--md et-ui-button--primary",
                 onclick: move |_| on_open.call((id.clone(), presentation_state)),
                 "{action}"
@@ -559,9 +590,11 @@ fn AssignmentWorkModal(
         on_close.call(());
     });
     rsx! {
-        Modal {
+        crate::ui::Dialog {
             title: locale.t("student.assignments.work_title"),
             open: true,
+            busy: busy(),
+            close_label: locale.t("common.close"),
             on_close: request_close,
             children: rsx! {
                 div { class: "et-submission-composer min-w-0 space-y-5",
@@ -605,8 +638,10 @@ fn AssignmentWorkModal(
                             class: "mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300",
                             "{locale.t(\"student.assignments.work_title\")}"
                         }
+                        p { class: "text-sm", id: "student-assignment-work-help", "{locale.t(\"student.assignments.composer_optional_answer\")}" }
                         textarea {
                             id: "student-assignment-work",
+                            "aria-describedby": "student-assignment-work-help",
                             class: "min-h-64 w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 dark:border-gray-700 dark:bg-gray-900",
                             value: "{content}",
                             oninput: move |event| {

@@ -480,6 +480,7 @@ fn AssignmentWorkModal(
 
     let empty_work_error = locale.t("student.assignments.enter_work");
     let save_failed_error = locale.t("student.assignments.submit_unconfirmed");
+    let invalid_work_error = locale.t("student.assignments.composer_invalid_work");
     let conflict_error = locale.t("student.assignments.submit_conflict");
     let limit_error = locale.t("student.assignments.attempt_limit_reached");
     let graded_error = locale.t("student.assignments.graded_locked");
@@ -521,6 +522,7 @@ fn AssignmentWorkModal(
         error.set(None);
         let id = id_for_submit.clone();
         let save_failed_error = save_failed_error.clone();
+        let invalid_work_error = invalid_work_error.clone();
         let conflict_error = conflict_error.clone();
         let limit_error = limit_error.clone();
         let graded_error = graded_error.clone();
@@ -551,7 +553,12 @@ fn AssignmentWorkModal(
                 }
                 Err(failure) => {
                     let raw = failure.to_string();
-                    let message = if raw.contains("submission_conflict") {
+                    let message = if raw.contains("Invalid submission content") {
+                        // The server rejects invalid content before accepting an attempt.
+                        // Let the student correct the answer without losing the draft.
+                        unconfirmed.set(false);
+                        invalid_work_error
+                    } else if raw.contains("submission_conflict") {
                         write_blocked.set(true);
                         conflict_error
                     } else if raw.contains("submission_attempt_limit") {

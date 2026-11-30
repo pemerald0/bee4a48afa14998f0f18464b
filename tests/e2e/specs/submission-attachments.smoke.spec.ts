@@ -87,9 +87,51 @@ for(const scenario of cases) {
       await picker.setInputFiles({name:'oversized.pdf',mimeType:'application/pdf',buffer:Buffer.alloc(10*1024*1024+1)});
       await expect(dialog.getByTestId('submission-local-file')).toHaveCount(0);
     }
-    await picker.setInputFiles([...scenario.files]);
     const submit=dialog.getByRole('button',{name:fa?'ارسال تکلیف':'Send assignment',exact:true});
     const upload=dialog.getByRole('button',{name:fa?/^بارگذاری فایل‌های انتخاب‌شده \(\d+\)$/:/^Upload selected files \(\d+\)$/});
+    if(scenario.id===4) {
+      // The real repository rejects an unsupported filename extension even
+      // when the browser reports a permitted MIME. The local row must remain removable.
+      await picker.setInputFiles({...originals.jpg,name:'scan.jfif'});
+      await page.route('**/api/submissions/attachments/reserve',async route=>{
+        const rejected=await route.fetch();
+        expect(rejected.ok()).toBeFalsy();
+        expect(await rejected.text()).toContain('attachment_invalid');
+        allowHttpResponse(`${root}/reserve`,rejected.status());
+        await route.fulfill({response:rejected});
+      });
+      try {
+        await upload.click();
+        await expect(picker).toBeEnabled();
+        const rejectedRow=dialog.getByTestId('submission-local-file');
+        await expect(rejectedRow).toHaveCount(1);
+        await expect(rejectedRow.getByText('بارگذاری تأیید نشد؛ دوباره تلاش کنید یا فایل را حذف کنید',{exact:true})).toBeVisible();
+        await rejectedRow.getByRole('button',{name:'حذف',exact:true}).click();
+        await expect(rejectedRow).toHaveCount(0);
+        await expect(picker).toBeEnabled();
+        expect(await list(api(page),identityForTest.id)).toHaveLength(0);
+      } finally { await page.unroute('**/api/submissions/attachments/reserve'); }
+      // Invalid text is a definitive pre-commit rejection, not a lost response.
+      const oversized='x'.repeat(100001);
+      await text.fill(oversized);
+      await page.route('**/api/submissions/finalize',async route=>{
+        const rejected=await route.fetch();
+        expect(rejected.ok()).toBeFalsy();
+        expect(await rejected.text()).toContain('Invalid submission content');
+        allowHttpResponse('/api/submissions/finalize',rejected.status());
+        await route.fulfill({response:rejected});
+      });
+      try {
+        await submit.click();
+        await expect(dialog.getByRole('alert').filter({hasText:'پاسخ شما پذیرفته نشد'})).toBeVisible();
+        await expect(text).toHaveValue(oversized);
+        await expect(text).toBeEditable();
+        await expect(picker).toBeEnabled();
+        await expect(dialog.getByTestId('submission-receipt')).toHaveCount(0);
+        await text.fill(scenario.text);
+      } finally { await page.unroute('**/api/submissions/finalize'); }
+    }
+    await picker.setInputFiles([...scenario.files]);
     await expect(upload).toBeEnabled();
     await expect(upload).toHaveText(fa?`بارگذاری فایل‌های انتخاب‌شده (${scenario.files.length})`:`Upload selected files (${scenario.files.length})`);
     await expect(picker).toHaveClass(/sr-only/);

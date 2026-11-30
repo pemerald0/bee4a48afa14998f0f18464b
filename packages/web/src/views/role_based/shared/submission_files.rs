@@ -10,6 +10,7 @@ struct LocalFile {
     media_type: String,
     bytes: Vec<u8>,
     reserved_id: Option<Uuid>,
+    reservation_uncertain: bool,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -128,7 +129,21 @@ pub fn SubmissionFiles(
                     let request_id = file.request_id;
                     let reserved = match reserve_submission_attachment(intent).await {
                         Ok(value) => value,
-                        Err(_) => {
+                        Err(failure) => {
+                            // A known metadata/limit rejection did not create a new
+                            // reservation. Preserve any earlier uncertainty, however.
+                            let raw = failure.to_string();
+                            if !raw.contains("attachment_invalid")
+                                && !raw.contains("attachment_limit")
+                            {
+                                pending.with_mut(|files| {
+                                    if let Some(item) =
+                                        files.iter_mut().find(|item| item.request_id == request_id)
+                                    {
+                                        item.reservation_uncertain = true;
+                                    }
+                                });
+                            }
                             error.set(true);
                             failed_uploads.with_mut(|ids| {
                                 if !ids.contains(&file.request_id) {
@@ -268,7 +283,7 @@ pub fn SubmissionFiles(
                     }
                     button {class:"et-ui-button et-ui-button--lg et-ui-button--secondary",disabled:busy() || !loaded(),
                         onclick:move |_|{
-                            let file=file.clone();let uncertain=failed_uploads().contains(&file.request_id);busy.set(true);
+                            let file=file.clone();let uncertain=file.reservation_uncertain;busy.set(true);
                             spawn(async move{
                                 // If the reservation response was lost, resolve the original
                                 // idempotent intent before removing it. Never guess by filename.
@@ -276,7 +291,13 @@ pub fn SubmissionFiles(
                                     Some(id) => Ok(Some(id)),
                                     None if uncertain => {
                                         #[cfg(target_arch="wasm32")]
-                                        { reserve_submission_attachment(file.intent(assignment_id)).await.map(|value| Some(value.id)).map_err(|_| ()) }
+                                        { match reserve_submission_attachment(file.intent(assignment_id)).await {
+                                            Ok(value) => Ok(Some(value.id)),
+                                            // Metadata rejection occurs before reservation;
+                                            // limit rejection follows the existing-token lookup.
+                                            Err(failure) if failure.to_string().contains("attachment_invalid") || failure.to_string().contains("attachment_limit") => Ok(None),
+                                            Err(_) => Err(()),
+                                        } }
                                         #[cfg(not(target_arch="wasm32"))]
                                         { Err(()) }
                                     }
@@ -311,7 +332,7 @@ pub fn SubmissionFiles(
                                 spawn(async move{
                                     for file in files {
                                         match wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await {
-                                            Ok(buffer)=>pending.with_mut(|files|files.push(LocalFile{request_id:Uuid::new_v4(),filename:file.name(),media_type:file.type_(),bytes:js_sys::Uint8Array::new(&buffer).to_vec(),reserved_id:None})),
+                                            Ok(buffer)=>pending.with_mut(|files|files.push(LocalFile{request_id:Uuid::new_v4(),filename:file.name(),media_type:file.type_(),bytes:js_sys::Uint8Array::new(&buffer).to_vec(),reserved_id:None,reservation_uncertain:false})),
                                             Err(_)=>{error.set(true);break;},
                                         }
                                     }

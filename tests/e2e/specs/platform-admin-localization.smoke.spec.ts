@@ -830,7 +830,7 @@ for (const locale of ['en', 'fa'] as const) {
       await expect(history).toContainText(/Assignment personalization chat|گفت‌وگوی شخصی‌سازی تکلیف/);
       await expect(page.getByText(/Last validated provider response|آخرین پاسخ معتبر ارائه‌دهنده/)).toBeVisible();
       await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-      const referenceDisclosure = card.locator('details').filter({ has: card.getByTestId('admin-job-reference') });
+      const referenceDisclosure = card.locator('details').filter({ has: page.getByTestId('admin-job-reference') });
       await referenceDisclosure.locator('summary').click();
       const jobReference = await card.getByTestId('admin-job-reference').innerText();
       expect(jobReference).toMatch(/^[0-9a-f-]{36}$/);

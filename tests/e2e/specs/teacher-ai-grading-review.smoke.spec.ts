@@ -33,14 +33,14 @@ for (const scenario of [
     locale: 'en' as const,
     title: 'AI grading assistant',
     description: 'AI suggestions are private until you accept and publish a grade.',
-    rubric: 'Teacher rubric: one criterion per line',
+    rubric: 'Teacher rubric',
     invalid: 'Use 1–20 distinct criteria.',
   },
   {
     locale: 'fa' as const,
     title: 'دستیار تصحیح هوشمند',
     description: 'نمره پیشنهادی هوش مصنوعی تا زمان تأیید شما خصوصی است.',
-    rubric: 'معیارهای معلم: هر سطر',
+    rubric: 'معیارهای معلم',
     invalid: 'بین ۱ تا ۲۰ معیار متفاوت',
   },
 ]) {
@@ -72,9 +72,15 @@ for (const scenario of [
     // The seeded assignment has no approved AI rubric. This path must
     // validate a Teacher-authored rubric locally before any server mutation.
     await expect(panel).toContainText(scenario.rubric);
-    const criteria = panel.locator('textarea');
-    await expect(criteria).toBeVisible();
-    await criteria.fill('duplicated | 50\nduplicated | 50');
+    const names = panel.getByTestId('rubric-name');
+    const points = panel.getByTestId('rubric-points');
+    await expect(names.first()).toBeVisible();
+    await names.first().fill('duplicated');
+    await points.first().fill('50');
+    await panel.getByTestId('rubric-add').click();
+    await names.nth(1).fill('duplicated');
+    await points.nth(1).fill('50');
+    await expect(panel.getByTestId('rubric-row')).toHaveCount(2);
     await panel.getByRole('button', {
       name: scenario.locale === 'fa' ? 'تأیید معیارها' : 'Approve rubric',
     }).click();

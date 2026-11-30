@@ -125,11 +125,12 @@ test('student PDF and teacher-approved rubric cannot bypass disabled school infe
     .toBe(locale === 'fa' ? 'rtl' : 'ltr');
   await expect(panel).toContainText(locale === 'fa' ? 'مجوز مدرسه' : 'school approval');
 
-  const rubricText = locale === 'fa' ? 'دقت | ۲۰' : 'Accuracy | 20';
-  const rubricEditor = panel.locator('textarea');
-  await expect(rubricEditor).toBeEditable();
-  await rubricEditor.fill(rubricText);
-  await expect(rubricEditor).toHaveValue(rubricText);
+  const name = panel.getByTestId('rubric-name');
+  const points = panel.getByTestId('rubric-points');
+  await expect(name).toBeEditable();
+  await name.fill(locale === 'fa' ? 'دقت' : 'Accuracy');
+  await points.fill(locale === 'fa' ? '۲۰' : '20');
+  await expect(points).toHaveValue(locale === 'fa' ? '۲۰' : '20');
   const approve = panel.getByRole('button', {
     name: locale === 'fa' ? 'تأیید معیارها' : 'Approve rubric',
   });

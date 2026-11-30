@@ -14,38 +14,47 @@ use api::server_functions::ai_grading_suggestion_functions::{
 use dioxus::prelude::*;
 use uuid::Uuid;
 
-/// Teacher-typed rows are the sole authoritative source of grading criteria.
-fn parse_teacher_criteria(value: &str, grade_scale: i16) -> Option<Vec<ExpectedCriterion>> {
-    let mut entries = Vec::new();
-    for line in value.lines().filter(|line| !line.trim().is_empty()) {
-        let (label, points) = line.split_once('|')?;
-        // Treat trimming as form normalization. Model-produced identifiers are
-        // never normalized: their exact IDs must match stored approvals.
-        let criterion_id = label.trim().to_string();
-        let normalized_points: String = points
-            .trim()
-            .chars()
-            .map(|digit| match digit {
-                '۰' | '٠' => '0',
-                '۱' | '١' => '1',
-                '۲' | '٢' => '2',
-                '۳' | '٣' => '3',
-                '۴' | '٤' => '4',
-                '۵' | '٥' => '5',
-                '۶' | '٦' => '6',
-                '۷' | '٧' => '7',
-                '۸' | '٨' => '8',
-                '۹' | '٩' => '9',
-                '٫' => '.',
-                other => other,
+#[derive(Clone, PartialEq)]
+struct RubricRow {
+    key: u32,
+    label: String,
+    points: String,
+}
+
+fn parse_points(points: &str) -> Option<f64> {
+    let normalized: String = points
+        .trim()
+        .chars()
+        .map(|digit| match digit {
+            '۰' | '٠' => '0',
+            '۱' | '١' => '1',
+            '۲' | '٢' => '2',
+            '۳' | '٣' => '3',
+            '۴' | '٤' => '4',
+            '۵' | '٥' => '5',
+            '۶' | '٦' => '6',
+            '۷' | '٧' => '7',
+            '۸' | '٨' => '8',
+            '۹' | '٩' => '9',
+            '٫' => '.',
+            other => other,
+        })
+        .collect();
+    normalized.parse::<f64>().ok().filter(|value| value.is_finite())
+}
+
+/// The existing server validator remains authoritative; form rows only normalize
+/// teacher input and never synthesize a criterion or approve a sample.
+fn parse_teacher_criteria(rows: &[RubricRow], grade_scale: i16) -> Option<Vec<ExpectedCriterion>> {
+    let entries = rows
+        .iter()
+        .map(|row| {
+            Some(ExpectedCriterion {
+                criterion_id: row.label.trim().to_string(),
+                possible_points: parse_points(&row.points)?,
             })
-            .collect();
-        let possible_points = normalized_points.parse::<f64>().ok()?;
-        entries.push(ExpectedCriterion {
-            criterion_id,
-            possible_points,
-        });
-    }
+        })
+        .collect::<Option<Vec<_>>>()?;
     validate_authoritative_rubric(&entries, grade_scale).ok()?;
     Some(entries)
 }
@@ -64,7 +73,18 @@ pub(super) fn AiGradingPanel(
     on_graded: EventHandler,
 ) -> Element {
     let locale = use_locale();
-    let mut criteria_lines = use_signal(String::new);
+    let mut rows = use_signal(|| {
+        vec![RubricRow {
+            key: 0,
+            label: String::new(),
+            points: String::new(),
+        }]
+    });
+    let mut next_key = use_signal(|| 1_u32);
+    let allocated: f64 = rows()
+        .iter()
+        .filter_map(|row| parse_points(&row.points))
+        .sum();
     let mut busy = use_signal(|| false);
     let mut notice = use_signal(|| None::<String>);
     // Explicitly restart the resource once after each completed mutation.
@@ -105,24 +125,76 @@ pub(super) fn AiGradingPanel(
             } else if read_failed {
                 p { class: "text-sm text-red-600", "{locale.t(\"ai_grading.load_failed\")}" }
             } else if rubric.is_none() {
-                label { class: "block text-sm font-medium text-gray-700 dark:text-gray-200",
-                    "{locale.t(\"ai_grading.rubric_label\")}"
-                }
-                textarea {
-                    class: "w-full min-h-24 rounded-xl border border-indigo-200 dark:border-indigo-800 p-3 bg-white dark:bg-gray-950 text-sm text-gray-900 dark:text-white",
-                    placeholder: "{locale.t(\"ai_grading.rubric_placeholder\")}",
-                    disabled: busy(),
-                    value: "{criteria_lines}",
-                    oninput: move |e| criteria_lines.set(e.value()),
+                fieldset { class: "space-y-3 min-w-0",
+                    legend { class: "text-sm font-semibold", "{locale.t(\"ai_grading.rubric_label\")}" }
+                    p { class: "text-sm", "{locale.t(\"ai_grading.total_allocated\")}: {allocated:.2} / {grade_scale}" }
+                    for (index, row) in rows().into_iter().enumerate() {
+                        div { key: "{row.key}", class: "rounded-xl border border-gray-200 dark:border-gray-700 p-3 space-y-2 min-w-0", "data-testid": "rubric-row",
+                            label { class: "block text-sm font-medium", r#for: "rubric-name-{row.key}", "{locale.t(\"ai_grading.criterion_name\")} {index + 1}" }
+                            input {
+                                id: "rubric-name-{row.key}",
+                                class: "w-full min-h-[44px] rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-950 px-3",
+                                "data-testid": "rubric-name",
+                                disabled: busy(),
+                                value: "{row.label}",
+                                oninput: move |e| {
+                                    rows.with_mut(|items| {
+                                        if let Some(item) = items.iter_mut().find(|item| item.key == row.key) {
+                                            item.label = e.value();
+                                        }
+                                    });
+                                    notice.set(None);
+                                },
+                            }
+                            label { class: "block text-sm font-medium", r#for: "rubric-points-{row.key}", "{locale.t(\"ai_grading.criterion_points\")}" }
+                            input {
+                                id: "rubric-points-{row.key}",
+                                class: "w-full min-h-[44px] rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-950 px-3",
+                                "data-testid": "rubric-points",
+                                inputmode: "decimal",
+                                disabled: busy(),
+                                value: "{row.points}",
+                                oninput: move |e| {
+                                    rows.with_mut(|items| {
+                                        if let Some(item) = items.iter_mut().find(|item| item.key == row.key) {
+                                            item.points = e.value();
+                                        }
+                                    });
+                                    notice.set(None);
+                                },
+                            }
+                            button {
+                                class: "et-ui-button et-ui-button--md et-ui-button--secondary min-h-[44px]",
+                                disabled: busy() || rows().len() <= 1,
+                                onclick: move |_| {
+                                    rows.with_mut(|items| items.retain(|item| item.key != row.key));
+                                    notice.set(None);
+                                },
+                                "{locale.t(\"ai_grading.remove_criterion\")}"
+                            }
+                        }
+                    }
+                    button {
+                        class: "et-ui-button et-ui-button--md et-ui-button--secondary min-h-[44px]",
+                        "data-testid": "rubric-add",
+                        disabled: busy() || rows().len() >= 20,
+                        onclick: move |_| {
+                            let key = next_key();
+                            next_key.set(key + 1);
+                            rows.with_mut(|items| items.push(RubricRow { key, label: String::new(), points: String::new() }));
+                            notice.set(None);
+                        },
+                        "{locale.t(\"ai_grading.add_criterion\")}"
+                    }
                 }
                 button {
                     class: "rounded-xl px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold disabled:opacity-50",
-                    disabled: busy() || criteria_lines().trim().is_empty(),
+                    disabled: busy(),
                     onclick: move |_| {
                         if busy() {
                             return;
                         }
-                        if let Some(criteria) = parse_teacher_criteria(&criteria_lines(), grade_scale) {
+                        if let Some(criteria) = parse_teacher_criteria(&rows(), grade_scale) {
                             notice.set(None);
                             busy.set(true);
                             spawn(async move {
@@ -260,10 +332,17 @@ mod tests {
 
     #[test]
     fn only_explicit_valid_teacher_criteria_pass() {
-        assert!(parse_teacher_criteria("reasoning | 12\naccuracy | 8", 20).is_some());
-        assert!(parse_teacher_criteria("استدلال | ۱۲\nدقت | ۸", 20).is_some());
-        assert!(parse_teacher_criteria(" | 20", 20).is_none());
-        assert!(parse_teacher_criteria("wrong | 30", 20).is_none());
-        assert!(parse_teacher_criteria("duplicated | 10\nduplicated | 10", 20).is_none());
+        let row = |key, label: &str, points: &str| RubricRow {
+            key,
+            label: label.to_string(),
+            points: points.to_string(),
+        };
+        assert!(parse_teacher_criteria(&[row(0, "reasoning", "12"), row(1, "accuracy", "8")], 20).is_some());
+        assert!(parse_teacher_criteria(&[row(0, "استدلال", "۱۲"), row(1, "دقت", "۸")], 20).is_some());
+        assert!(parse_teacher_criteria(&[row(0, "", "20")], 20).is_none());
+        assert!(parse_teacher_criteria(&[row(0, "wrong", "30")], 20).is_none());
+        assert!(parse_teacher_criteria(&[row(0, "wrong", "-20")], 20).is_none());
+        assert!(parse_teacher_criteria(&[row(0, "wrong", "NaN")], 20).is_none());
+        assert!(parse_teacher_criteria(&[row(0, "duplicate", "10"), row(1, "duplicate", "10")], 20).is_none());
     }
 }

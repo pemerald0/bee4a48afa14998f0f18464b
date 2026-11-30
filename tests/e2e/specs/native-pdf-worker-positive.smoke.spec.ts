@@ -124,7 +124,8 @@ test('synthetic original PDF flows through real queue/worker and Teacher decisio
     return panel;
   }
   let panel = await openReview();
-  await panel.locator('textarea').fill(mobile ? 'دقت | ۲۰' : 'Accuracy | 20');
+  await panel.getByTestId('rubric-name').fill(mobile ? 'دقت' : 'Accuracy');
+  await panel.getByTestId('rubric-points').fill(mobile ? '۲۰' : '20');
   await panel.getByRole('button', {
     name: mobile ? 'تأیید معیارها' : 'Approve rubric',
   }).click();

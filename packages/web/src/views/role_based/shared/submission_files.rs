@@ -39,9 +39,12 @@ pub fn SubmissionFiles(
             let verified: Vec<_> = pending
                 .peek()
                 .iter()
-                .filter(|local| files.iter().any(|remote| {
-                    local.reserved_id == Some(remote.id) && remote.status == AttachmentStatus::Ready
-                }))
+                .filter(|local| {
+                    files.iter().any(|remote| {
+                        local.reserved_id == Some(remote.id)
+                            && remote.status == AttachmentStatus::Ready
+                    })
+                })
                 .map(|local| local.request_id)
                 .collect();
             if !verified.is_empty() {
@@ -79,7 +82,7 @@ pub fn SubmissionFiles(
                     .any(|file| file.status == AttachmentStatus::Pending),
         );
     });
-    let upload = move |requested: Option<Uuid>| {
+    let upload = Callback::new(move |requested: Option<Uuid>| {
         if busy() || !loaded() || pending().is_empty() {
             return;
         }
@@ -120,7 +123,9 @@ pub fn SubmissionFiles(
                         }
                     };
                     pending.with_mut(|files| {
-                        if let Some(item) = files.iter_mut().find(|item| item.request_id == request_id) {
+                        if let Some(item) =
+                            files.iter_mut().find(|item| item.request_id == request_id)
+                        {
                             item.reserved_id = Some(reserved.id);
                         }
                     });
@@ -158,7 +163,7 @@ pub fn SubmissionFiles(
             let _ = selected;
             busy.set(false);
         });
-    };
+    });
     rsx! {
         section { class:"space-y-3", "aria-label":locale.t("submission.files.title"),
             h3 { class:"font-semibold", "{locale.t(\"submission.files.title\")}" }
@@ -166,6 +171,7 @@ pub fn SubmissionFiles(
                 p { id:"submission-files-error",role:"alert",class:"text-sm text-red-800 dark:text-red-200", "{locale.t(\"submission.files.error\")}" }
             }
             if !loaded() {
+                p {role:"status", "{locale.t(\"submission.files.refreshing\")}"}
                 button { class:"et-ui-button et-ui-button--md et-ui-button--secondary", disabled:busy(), onclick:move |_|{error.set(false);current.restart();}, "{locale.t(\"common.refresh\")}" }
             }
             if editable {
@@ -208,7 +214,7 @@ pub fn SubmissionFiles(
             }
             for file in attachments().into_iter().filter(|f| (!editable || f.status!=AttachmentStatus::Submitted) && !pending().iter().any(|p| p.reserved_id==Some(f.id))) {
                 div { key:"{file.id}",class:"flex flex-wrap items-center gap-3 rounded-lg border p-3",
-                    span { class:"min-w-0 break-all", "{file.filename}" }
+                    bdi { class:"min-w-0 break-all", "{file.filename}" }
                     bdi { dir:"ltr", class:"text-sm", "{file.byte_size} B" }
                     span { class:"text-sm", {locale.t(match file.status {AttachmentStatus::Pending=>"submission.files.pending",AttachmentStatus::Ready=>"submission.files.ready",AttachmentStatus::Submitted=>"submission.files.submitted"})} }
                     if file.status!=AttachmentStatus::Pending {
@@ -236,7 +242,7 @@ pub fn SubmissionFiles(
                     }
                     if failed_uploads().contains(&file.request_id) {
                         button {class:"et-ui-button et-ui-button--lg et-ui-button--secondary",disabled:busy() || !loaded(),
-                            onclick:move |_| upload(Some(file.request_id)),
+                            onclick:move |_| upload.call(Some(file.request_id)),
                             "{locale.t(\"submission.files.retry_one\")}"
                         }
                     }
@@ -257,7 +263,7 @@ pub fn SubmissionFiles(
                 p { id:"submission-files-help",class:"text-sm text-gray-700 dark:text-gray-300", "{locale.t(\"submission.files.limits\")}" }
                 div { class:"rounded-xl border border-dashed border-gray-300 p-3 dark:border-gray-600",
                 input { id:"submission-files-picker",class:"peer sr-only",r#type:"file",multiple:true,accept:"application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png",disabled:busy() || !loaded(),
-                    "aria-describedby":"submission-files-help submission-files-error",
+                    "aria-describedby": if error() { "submission-files-help submission-files-error" } else { "submission-files-help" },
                     onchange:move |_|{
                         #[cfg(target_arch="wasm32")]
                         {
@@ -289,7 +295,7 @@ pub fn SubmissionFiles(
                     "{locale.t(\"submission.files.verified_count\")}: {attachments().iter().filter(|file| file.status != AttachmentStatus::Pending).count()}"
                 }
                 if !pending().is_empty() {
-                    button {class:"et-ui-button et-ui-button--lg et-ui-button--secondary",disabled:busy() || !loaded(),onclick:move |_| upload(None),
+                    button {class:"et-ui-button et-ui-button--lg et-ui-button--secondary",disabled:busy() || !loaded(),onclick:move |_| upload.call(None),
                         "{locale.t(\"submission.files.upload_selected\")} ({pending().len()})"
                     }
                     p {role:"status", "{locale.t(\"submission.files.upload_before_submit\")}"}

@@ -78,7 +78,7 @@ for(const scenario of cases) {
     if(scenario.text)await text.fill(scenario.text);
     const picker=dialog.getByLabel(fa?'انتخاب فایل‌ها':'Choose files',{exact:true});
     await expect(picker).toBeEnabled();await picker.setInputFiles([...scenario.files]);
-    const submit=dialog.getByRole('button',{name:fa?'ارسال کار':'Submit work',exact:true});
+    const submit=dialog.getByRole('button',{name:fa?'ارسال تکلیف':'Send assignment',exact:true});
     const upload=dialog.getByRole('button',{name:fa?/^بارگذاری فایل‌های انتخاب‌شده \(\d+\)$/:/^Upload selected files \(\d+\)$/});
     await expect(upload).toBeEnabled();
     await expect(upload).toHaveText(fa?`بارگذاری فایل‌های انتخاب‌شده (${scenario.files.length})`:`Upload selected files (${scenario.files.length})`);
@@ -136,7 +136,15 @@ for(const scenario of cases) {
     expect(axe.violations.filter(v=>v.impact==='serious'||v.impact==='critical')).toEqual([]);
     // Both locales expose the same file count and original bytes after finalize.
     const finalResponse=page.waitForResponse(r=>r.url().includes('/api/submissions/finalize'));
-    await submit.click();expect((await finalResponse).ok()).toBeTruthy();await expect(dialog).toHaveCount(0);
+    await submit.click();const accepted=await finalResponse;expect(accepted.ok()).toBeTruthy();
+    const receipt=await accepted.json();
+    const visibleReceipt=dialog.getByTestId('submission-receipt');
+    await expect(visibleReceipt).toBeVisible();
+    await expect(visibleReceipt).toContainText(fa?'ارسال شد!':'Sent!');
+    expect(receipt.accepted_file_count).toBe(scenario.files.length);
+    await expect(visibleReceipt).toContainText(String(receipt.accepted_file_count));
+    await visibleReceipt.getByRole('button',{name:fa?'بستن':'Close',exact:true}).click();
+    await expect(dialog).toHaveCount(0);
     const files=await list(api(page),identityForTest.id);expect(files).toHaveLength(scenario.files.length);
     expect(files.every((f:any)=>f.status==='submitted')).toBeTruthy();
     for(const file of files) {

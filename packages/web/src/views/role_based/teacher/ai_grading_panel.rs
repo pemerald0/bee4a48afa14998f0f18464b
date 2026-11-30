@@ -427,16 +427,13 @@ mod tests {
             label: label.to_string(),
             points: points.to_string(),
         };
-        assert!(parse_teacher_criteria(
-            &[row(0, "reasoning", "12"), row(1, "accuracy", "8")],
-            20
-        )
-        .is_some());
-        assert!(parse_teacher_criteria(
-            &[row(0, "استدلال", "۱۲"), row(1, "دقت", "۸")],
-            20
-        )
-        .is_some());
+        assert!(
+            parse_teacher_criteria(&[row(0, "reasoning", "12"), row(1, "accuracy", "8")], 20)
+                .is_some()
+        );
+        assert!(
+            parse_teacher_criteria(&[row(0, "استدلال", "۱۲"), row(1, "دقت", "۸")], 20).is_some()
+        );
         assert!(parse_teacher_criteria(&[row(0, "", "20")], 20).is_none());
         assert!(parse_teacher_criteria(&[row(0, "wrong", "30")], 20).is_none());
         assert!(parse_teacher_criteria(&[row(0, "wrong", "-20")], 20).is_none());

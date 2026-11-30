@@ -4,8 +4,8 @@
 //! including listing submissions pending grading and grading interface.
 
 use crate::i18n::{format_product_datetime_text, use_locale, Locale, LocalizedGrade};
-use crate::views::role_based::components::DashboardSection;
 use crate::ui::Dialog;
+use crate::views::role_based::components::DashboardSection;
 use api::server_functions::dashboard_functions::{
     get_pending_submissions_for_teacher, get_submissions_for_assignment, grade_submission,
     TeacherSubmissionInfo,

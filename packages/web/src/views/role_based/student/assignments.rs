@@ -465,37 +465,37 @@ fn AssignmentDetails(
     );
 
     rsx! {
-        div { class: "space-y-5",
+        div { class: "et-student-assignment-details space-y-5",
             if item.delivery_state == "preparing" {
-                div { class: "rounded-lg bg-blue-50 p-5 text-blue-900 dark:bg-blue-900/20 dark:text-blue-100", role: "status",
+                div { class: "et-assignment-notice et-assignment-notice--info rounded-lg p-5", role: "status",
                     h3 { class: "font-semibold", "{locale.t(\"student.assignments.personalization_preparing_title\")}" }
                     p { class: "mt-2 text-sm", "{locale.t(\"student.assignments.personalization_preparing_body\")}" }
                 }
             } else if item.delivery_state == "unavailable" {
-                div { class: "rounded-lg bg-amber-50 p-5 text-amber-900 dark:bg-amber-900/20 dark:text-amber-100", role: "status",
+                div { class: "et-assignment-notice et-assignment-notice--warning rounded-lg p-5", role: "status",
                     h3 { class: "font-semibold", "{locale.t(\"student.assignments.personalization_unavailable_title\")}" }
                     p { class: "mt-2 text-sm", "{locale.t(\"student.assignments.personalization_unavailable_body\")}" }
                 }
             } else {
                 if item.delivery_state == "fallback_original" {
-                    div { class: "rounded-lg bg-amber-50 p-4 text-sm text-amber-900 dark:bg-amber-900/20 dark:text-amber-100", role: "status",
+                    div { class: "et-assignment-notice et-assignment-notice--warning rounded-lg p-4 text-sm", role: "status",
                         p { class: "font-semibold", "{locale.t(\"student.assignments.personalization_fallback_title\")}" }
                         p { class: "mt-1", "{locale.t(\"student.assignments.personalization_fallback_body\")}" }
                     }
                 } else if item.delivery_state == "ready" {
-                    p { class: "inline-flex rounded-full bg-green-100 px-2.5 py-1 text-xs font-semibold text-green-800 dark:bg-green-900/30 dark:text-green-200",
+                    p { class: "et-assignment-notice et-assignment-notice--success inline-flex rounded-full px-2.5 py-1 text-xs font-semibold",
                         "{locale.t(\"student.assignments.personalized_ready\")}"
                     }
                 }
 
                 div {
-                    h3 { class: "text-xl font-bold text-gray-900 dark:text-white", "{item.title}" }
-                    p { class: "mt-1 text-sm text-gray-500", "{locale.t(\"student.assignments.status_label\")}: {status}" }
+                    h3 { class: "text-xl font-bold", "{item.title}" }
+                    p { class: "et-assignment-detail-muted mt-1 text-sm", "{locale.t(\"student.assignments.status_label\")}: {status}" }
                 }
-                div { class: "max-h-72 overflow-y-auto whitespace-pre-wrap rounded-lg bg-gray-50 p-4 text-sm dark:bg-gray-800", "{item.body}" }
+                div { class: "et-assignment-detail-body max-h-72 overflow-y-auto whitespace-pre-wrap rounded-lg p-4 text-sm", "{item.body}" }
             }
 
-            p { class: "text-sm text-gray-500", "{locale.t(\"student.assignments.due_label\")}: {due_date}" }
+            p { class: "et-assignment-detail-muted text-sm", "{locale.t(\"student.assignments.due_label\")}: {due_date}" }
             if item.due_at < chrono::Utc::now() {
                 p { class: "text-sm font-medium", "{locale.t(\"student.assignments.due_passed\")}" }
             }
@@ -528,7 +528,7 @@ fn AssignmentDetails(
                 if current_state == StudentAssignmentPresentationState::Graded {
                     match submission.read().as_ref() {
                         Some(Ok(Some(saved))) => rsx! {
-                            div { class: "rounded-lg bg-green-50 p-4 text-sm text-green-900 dark:bg-green-900/20 dark:text-green-100",
+                            div { class: "et-assignment-notice et-assignment-notice--success rounded-lg p-4 text-sm",
                                 if let Some(grade) = saved.grade.as_ref() {
                                     p { class: "font-semibold", "{locale.t(\"student.assignments.grade_label\")}: {grade}" }
                                 }
@@ -540,9 +540,9 @@ fn AssignmentDetails(
                             }
                         },
                         Some(Ok(None)) | Some(Err(_)) => rsx! {
-                            p { class: "text-sm text-gray-500", "{locale.t(\"student.assignments.feedback_unavailable\")}" }
+                            p { class: "et-assignment-detail-muted text-sm", "{locale.t(\"student.assignments.feedback_unavailable\")}" }
                         },
-                        None => rsx! { p { class: "text-sm text-gray-500", "{locale.t(\"student.assignments.feedback_loading\")}" } },
+                        None => rsx! { p { class: "et-assignment-detail-muted text-sm", "{locale.t(\"student.assignments.feedback_loading\")}" } },
                     }
                 }
                 match eligibility.read().as_ref() {

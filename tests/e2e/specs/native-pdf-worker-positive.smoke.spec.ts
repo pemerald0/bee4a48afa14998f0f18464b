@@ -215,6 +215,18 @@ test('synthetic original PDF flows through real queue/worker and Teacher decisio
   const decision = await review;
   expect(decision.ok(), `Teacher ${action}: ${decision.status()}`).toBeTruthy();
   expect(await decision.json()).toBe(true);
+  if (action === 'reject') {
+    const reviewed = await api(page).post('/api/ai-grading/suggestions/generate-for-review', {
+      data: exactRequest,
+    });
+    expect(reviewed.ok()).toBeFalsy();
+    expect(await reviewed.text()).toContain('grading.suggestion_reviewed');
+    const afterReject = await page.context().request.get(evidenceUrl);
+    expect(afterReject.ok()).toBeTruthy();
+    expect((await afterReject.json()).filter((call: { revision: string; submission_id?: string }) =>
+      realGateway ? call.revision === submission.revision : call.submission_id === submission.id,
+    )).toHaveLength(1);
+  }
 
   await login(page, 'e2e-attachment-student@example.test');
   const after = await api(page).post('/api/submissions/get_for_assignment', {

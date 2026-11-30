@@ -93,6 +93,7 @@ pub(super) fn AiGradingPanel(
     let mut confirm_publish = use_signal(|| None::<Uuid>);
     let mut notice = use_signal(|| None::<String>);
     let mut refreshing = use_signal(|| true);
+    let mut generation_blocked = use_signal(|| false);
     let mut last_checked = use_signal(|| None::<String>);
     // Explicitly restart the resource once after each completed mutation.
     // Combining a reactive revision increment with restart() schedules two
@@ -120,6 +121,7 @@ pub(super) fn AiGradingPanel(
             && matches!(evidence.read().as_ref(), Some((Ok(Some(_)), Ok(None))))
     });
     use_grading_evidence_poll(poll_active, refresh);
+    use_grading_focus_refresh(refresh);
 
     let current = evidence.read();
     let loading = refreshing() || current.is_none();
@@ -180,6 +182,7 @@ pub(super) fn AiGradingPanel(
                                     }).collect();
                                     next_key.set(draft.len() as u32);
                                     rows.set(draft);
+                                    generation_blocked.set(false);
                                 } else {
                                     notice.set(Some(locale.t("ai_grading.failed")));
                                 }
@@ -292,6 +295,7 @@ pub(super) fn AiGradingPanel(
                                 busy.set(false);
                                 match result {
                                     Ok(_) => {
+                                        generation_blocked.set(false);
                                         refreshing.set(true);
                                         evidence.restart();
                                     }
@@ -388,6 +392,7 @@ pub(super) fn AiGradingPanel(
                                     let result = review_teacher_ai_grading_suggestion(id, AiGradingDecision::Reject).await;
                                     busy.set(false);
                                     if matches!(result, Ok(true)) {
+                                        generation_blocked.set(true);
                                         notice.set(Some(locale.t("ai_grading.rejected")));
                                     } else {
                                         notice.set(Some(locale.t("ai_grading.failed")));
@@ -407,9 +412,9 @@ pub(super) fn AiGradingPanel(
                 }
                 button {
                     class: "rounded-xl px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold disabled:opacity-50",
-                    disabled: busy() || refreshing(),
+                    disabled: busy() || refreshing() || generation_blocked(),
                     onclick: move |_| {
-                        if busy() || refreshing() { return; }
+                        if busy() || refreshing() || generation_blocked() { return; }
                         busy.set(true);
                         notice.set(None);
                         spawn(async move {
@@ -428,7 +433,11 @@ pub(super) fn AiGradingPanel(
                                 } else if detail.contains("grading.text_required") || detail.contains("grading.not_found") {
                                     "ai_grading.unsupported_input"
                                 } else if detail.contains("grading.stale_submission") || detail.contains("grading.rubric_conflict") || detail.contains("grading.rubric_revoked") {
+                                    generation_blocked.set(true);
                                     "ai_grading.stale"
+                                } else if detail.contains("grading.suggestion_reviewed") {
+                                    generation_blocked.set(true);
+                                    "ai_grading.reviewed"
                                 } else if detail.contains("grading.unavailable") {
                                     "ai_grading.provider_unavailable"
                                 } else {
@@ -453,6 +462,57 @@ pub(super) fn AiGradingPanel(
             }
         }
     }
+}
+
+fn use_grading_focus_refresh(refresh: Callback<()>) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::{closure::Closure, JsCast};
+        let listener = use_hook(move || {
+            let window = web_sys::window()?;
+            let document = window.document()?;
+            let callback = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
+                if web_sys::window()
+                    .and_then(|window| window.document())
+                    .is_some_and(|document| !document.hidden())
+                {
+                    refresh.call(());
+                }
+            });
+            window
+                .add_event_listener_with_callback("focus", callback.as_ref().unchecked_ref())
+                .ok()?;
+            if document
+                .add_event_listener_with_callback(
+                    "visibilitychange",
+                    callback.as_ref().unchecked_ref(),
+                )
+                .is_err()
+            {
+                let _ = window.remove_event_listener_with_callback(
+                    "focus",
+                    callback.as_ref().unchecked_ref(),
+                );
+                return None;
+            }
+            Some(std::rc::Rc::new((window, document, callback)))
+        });
+        use_drop(move || {
+            if let Some(listener) = listener {
+                let (window, document, callback) = listener.as_ref();
+                let _ = window.remove_event_listener_with_callback(
+                    "focus",
+                    callback.as_ref().unchecked_ref(),
+                );
+                let _ = document.remove_event_listener_with_callback(
+                    "visibilitychange",
+                    callback.as_ref().unchecked_ref(),
+                );
+            }
+        });
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = refresh;
 }
 
 /// Read-only bounded polling. No provider call or mutation is ever scheduled

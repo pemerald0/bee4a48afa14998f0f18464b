@@ -24,6 +24,8 @@ function api(page: Page): Requests {
            post: (path, options) => call('post', path, options) };
 }
 async function login(page: Page, email: string) {
+  const neutral = await page.goto('/healthz');
+  expect(neutral?.ok()).toBeTruthy();
   const response = await api(page).post('/api/auth/login', {
     data: { email, password: 'e2e-password' },
   });

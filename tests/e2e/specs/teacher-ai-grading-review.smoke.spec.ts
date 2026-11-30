@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 import { enforceOfflineAllowlist, assertNoUnexpectedOrigins } from '../fixtures/network-policy';
 import { watchConsole, assertNoConsoleErrors } from '../fixtures/console-guard';
 
@@ -18,7 +19,7 @@ async function establishSession(page: Page, locale: 'en' | 'fa') {
   expect(auth.ok(), `Teacher login failed: ${auth.status()}`).toBeTruthy();
 }
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page }, info) => {
   await enforceOfflineAllowlist(page);
   watchConsole(page);
 });
@@ -94,11 +95,22 @@ for (const scenario of [
       name: scenario.locale === 'fa' ? 'تأیید و انتشار نمره' : 'Accept & publish grade',
     })).toHaveCount(0);
     await expect(panel).not.toContainText('grading.');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     for (const width of [320, 375, 430, 1280]) {
       await page.setViewportSize({ width, height: 900 });
       await expect.poll(() => gradingDialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
       await expect(gradingDialog.getByTestId('grading-mode-manual')).toBeVisible();
+      await expect.poll(() => gradingDialog.locator('.et-ui-dialog__body').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     }
+    const axe = await new AxeBuilder({page}).include('[role="dialog"]').withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();
+    expect(axe.violations.filter(v => v.impact === 'serious' || v.impact === 'critical')).toEqual([]);
+    await info.attach(`grading-rubric-${scenario.locale}-desktop`, {body: await gradingDialog.screenshot(), contentType: 'image/png'});
+    await page.setViewportSize({ width: 320, height: 780 });
+    await info.attach(`grading-rubric-${scenario.locale}-mobile`, {body: await gradingDialog.screenshot(), contentType: 'image/png'});
+    await names.first().focus();
+    await expect(names.first()).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(points.first()).toBeFocused();
     await gradingDialog.getByTestId('grading-mode-manual').click();
     await expect(gradingDialog.getByTestId('publish-manual-grade')).toBeVisible();
     await expect(panel).toHaveCount(0);

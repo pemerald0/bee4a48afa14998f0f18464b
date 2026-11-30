@@ -301,6 +301,27 @@ pub(crate) async fn generate_authorized_teacher_suggestion_for_revision(
         return Ok(previous);
     }
 
+    // An immutable artifact still occupies this key after rejection.
+    // Fail before provider egress, not after the eventual INSERT conflict.
+    let already_stored = sqlx::query_scalar::<_, bool>(
+        r#"
+        SELECT EXISTS (
+            SELECT 1 FROM public.ai_grading_suggestions
+            WHERE submission_id = $1 AND submission_revision = $2
+              AND rubric_approval_id = $3
+        )
+        "#,
+    )
+    .bind(submission_id)
+    .bind(source.submission_revision)
+    .bind(approved.id)
+    .fetch_one(pool)
+    .await
+    .map_err(|_| ServerFnError::new("grading.suggestion_unavailable"))?;
+    if already_stored {
+        return Err(ServerFnError::new("grading.suggestion_reviewed"));
+    }
+
     let llm = ExternalLlmClient::new().map_err(|_| ServerFnError::new("grading.unavailable"))?;
     let suggestion = if pdf_metadata.is_some() {
         // The application state only supplies server-owned private Storage

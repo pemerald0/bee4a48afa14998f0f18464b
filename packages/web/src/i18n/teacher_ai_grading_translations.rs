@@ -63,8 +63,8 @@ pub(crate) fn teacher_ai_grading_translation(
         (Locale::Fa, "ai_grading.school_disabled") => Some("عملیات تصحیح هوشمند انجام نشد: مدرسه مجوز تصحیح PDF را ندارد. از نمره‌دهی دستی استفاده کنید."),
         (Locale::En, "ai_grading.budget_exhausted") => Some("The approved PDF grading budget is exhausted. Use manual grading."),
         (Locale::Fa, "ai_grading.budget_exhausted") => Some("بودجه مجاز تصحیح PDF تمام شده است. از نمره‌دهی دستی استفاده کنید."),
-        (Locale::En, "ai_grading.unsupported_input") => Some("This submission has no supported input for AI grading. Use manual grading."),
-        (Locale::Fa, "ai_grading.unsupported_input") => Some("این ارسال محتوای قابل پشتیبانی برای تصحیح هوشمند ندارد. از نمره‌دهی دستی استفاده کنید."),
+        (Locale::En, "ai_grading.unsupported_input") => Some("No supported current submission is available for AI grading. Reopen the latest work or use manual grading."),
+        (Locale::Fa, "ai_grading.unsupported_input") => Some("ارسال فعلی قابل پشتیبانی برای تصحیح هوشمند در دسترس نیست. آخرین ارسال را باز کنید یا دستی نمره بدهید."),
         (Locale::En, "ai_grading.stale") => Some("The submission or approved rubric changed. Reopen the latest submission before grading."),
         (Locale::Fa, "ai_grading.stale") => Some("ارسال یا معیار تأییدشده تغییر کرده است. پیش از نمره‌دهی آخرین ارسال را باز کنید."),
         (Locale::En, "ai_grading.mode_label") => Some("Grading method"),
@@ -77,6 +77,8 @@ pub(crate) fn teacher_ai_grading_translation(
         (Locale::Fa, "ai_grading.last_checked") => Some("آخرین بررسی"),
         (Locale::En, "ai_grading.provider_unavailable") => Some("The AI grading service is unavailable. You can still grade manually."),
         (Locale::Fa, "ai_grading.provider_unavailable") => Some("سرویس تصحیح هوشمند در دسترس نیست. می‌توانید دستی نمره بدهید."),
+        (Locale::En, "ai_grading.reviewed") => Some("This suggestion is no longer pending. Use manual grading or explicitly approve a revised rubric."),
+        (Locale::Fa, "ai_grading.reviewed") => Some("این پیشنهاد دیگر در انتظار بررسی نیست. دستی نمره بدهید یا معیارهای اصلاح‌شده را صریحاً تأیید کنید."),
         _ => None,
     }
 }

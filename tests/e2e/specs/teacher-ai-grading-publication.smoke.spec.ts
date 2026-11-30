@@ -64,7 +64,9 @@ test('teacher alone publishes synthetic AI suggestion; linked Parent and Student
     data: { assignment_id: customAssignment },
   });
   expect(answer.ok()).toBeTruthy();
-  expect((await answer.json()).grade).toBeNull();
+  const before = await answer.json();
+  expect(before.grade).toBeNull();
+  const submissionId = before.id;
 
   await login(page, 'e2e-attachment-parent@example.test');
   await page.goto('/dashboard/children');
@@ -114,6 +116,11 @@ test('teacher alone publishes synthetic AI suggestion; linked Parent and Student
   }).click();
   if (action === 'accept') {
     await expect(panel.getByTestId('confirm-ai-publication')).toBeVisible();
+    const stillPending = await api(page).get(
+      `/api/ai-grading/suggestions/current?submission_id=${submissionId}`,
+    );
+    expect(stillPending.ok()).toBeTruthy();
+    expect((await stillPending.json())?.status).toBe('pending_review');
     await panel.getByTestId('confirm-ai-publish').click();
   }
   const review = await reviewResponsePromise;

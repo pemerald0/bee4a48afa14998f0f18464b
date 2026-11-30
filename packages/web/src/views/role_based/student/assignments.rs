@@ -15,7 +15,7 @@ use api::server_functions::dashboard_functions::{
 };
 use api::server_functions::submission_functions::{
     finalize_student_submission, get_student_submission_eligibility, get_submission_for_assignment,
-    SubmissionResponse,
+    StudentSubmission, StudentSubmissionEligibility, SubmissionResponse,
 };
 use dioxus::prelude::*;
 
@@ -443,7 +443,15 @@ fn AssignmentDetailModal(
     let mut details = use_resource(move || {
         let id = id_for_fetch.clone();
         async move {
-            let result = get_personalized_assignment(id).await;
+            let result = match get_personalized_assignment(id.clone()).await {
+                Ok(Some(item)) => {
+                    let eligibility = get_student_submission_eligibility(id.clone()).await.ok();
+                    let submission = get_submission_for_assignment(id).await.ok();
+                    Ok(Some((item, eligibility, submission)))
+                }
+                Ok(None) => Ok(None),
+                Err(error) => Err(error),
+            };
             refreshing.set(false);
             result
         }
@@ -457,7 +465,7 @@ fn AssignmentDetailModal(
     use_assignment_focus_refresh(refresh);
     let poll_active = use_memo(move || {
         !refreshing()
-            && matches!(details.read().as_ref(), Some(Ok(Some(item))) if item.delivery_state == "preparing")
+            && matches!(details.read().as_ref(), Some(Ok(Some((item, Some(_), Some(submission))))) if item.delivery_state == "preparing" || submission.as_ref().is_some_and(|saved| saved.grade.is_none()))
     });
     use_assignment_status_poll(poll_active, refresh);
 
@@ -470,21 +478,19 @@ fn AssignmentDetailModal(
                 div { class: "flex flex-wrap items-center gap-2",
                     button { class: "et-ui-button et-ui-button--lg et-ui-button--secondary", disabled: refreshing(), onclick: move |_| refresh.call(()), "data-testid": "refresh-assignment-details", "{locale.t(\"common.refresh\")}" }
                 }
-                if refreshing() && details.read().is_none() {
-                    p { role: "status", "{locale.t(\"student.assignments.details_loading\")}" }
-                } else {
                 match details.read().as_ref() {
                     None => rsx! { p { class: "py-8 text-center text-gray-500", "{locale.t(\"student.assignments.details_loading\")}" } },
                     Some(Err(_)) => rsx! { p { class: "py-8 text-center text-red-600", "{locale.t(\"student.assignments.details_load_error\")}" } },
                     Some(Ok(None)) => rsx! { p { class: "py-8 text-center text-gray-500", "{locale.t(\"student.assignments.details_unavailable\")}" } },
-                    Some(Ok(Some(item))) => rsx! {
+                    Some(Ok(Some((item, eligibility, submission)))) => rsx! {
                         AssignmentDetails {
                             item: item.clone(),
                             presentation_state,
+                            eligibility: eligibility.clone(),
+                            submission: submission.clone(),
                             on_work: move |_| on_work.call(id_for_work.clone()),
                         }
                     },
-                }
                 }
             }
         }
@@ -495,53 +501,20 @@ fn AssignmentDetailModal(
 fn AssignmentDetails(
     item: PersonalizedAssignmentResponse,
     presentation_state: StudentAssignmentPresentationState,
+    eligibility: Option<StudentSubmissionEligibility>,
+    submission: Option<Option<StudentSubmission>>,
     on_work: EventHandler,
 ) -> Element {
     let locale = use_locale();
-    let eligibility_id = item.id.clone();
-    let mut eligibility_loading = use_signal(|| true);
-    let mut eligibility = use_resource(move || {
-        let id = eligibility_id.clone();
-        async move {
-            let result = get_student_submission_eligibility(id).await;
-            eligibility_loading.set(false);
-            result
-        }
-    });
-    let submission_id = item.id.clone();
-    let mut submission_loading = use_signal(|| true);
-    let mut submission = use_resource(move || {
-        let id = submission_id.clone();
-        async move {
-            let result = get_submission_for_assignment(id).await;
-            submission_loading.set(false);
-            result
-        }
-    });
-    let refresh = Callback::new(move |_: ()| {
-        if !eligibility_loading() && !submission_loading() {
-            eligibility_loading.set(true);
-            submission_loading.set(true);
-            eligibility.restart();
-            submission.restart();
-        }
-    });
-    let poll_active = use_memo(move || {
-        !eligibility_loading()
-            && !submission_loading()
-            && matches!(eligibility.read().as_ref(), Some(Ok(_)))
-            && matches!(submission.read().as_ref(), Some(Ok(Some(saved))) if saved.grade.is_none())
-    });
-    use_assignment_status_poll(poll_active, refresh);
     let latest_is_graded = matches!(
-        submission.read().as_ref(),
-        Some(Ok(Some(saved))) if saved.grade.is_some()
+        submission.as_ref(),
+        Some(Some(saved)) if saved.grade.is_some()
     );
     let current_state = if latest_is_graded {
         StudentAssignmentPresentationState::Graded
-    } else if matches!(submission.read().as_ref(), Some(Ok(Some(_)))) {
+    } else if matches!(submission.as_ref(), Some(Some(_))) {
         StudentAssignmentPresentationState::Submitted
-    } else if matches!(submission.read().as_ref(), Some(Ok(None))) {
+    } else if matches!(submission.as_ref(), Some(None)) {
         if item.due_at < chrono::Utc::now() {
             StudentAssignmentPresentationState::Overdue
         } else {
@@ -550,7 +523,12 @@ fn AssignmentDetails(
     } else {
         presentation_state
     };
-    let submission_confirmed = matches!(submission.read().as_ref(), Some(Ok(_)));
+    let submission_confirmed = match (&eligibility, &submission) {
+        (Some(state), Some(saved)) => {
+            state.accepted_revision == saved.as_ref().map(|receipt| receipt.revision)
+        }
+        _ => false,
+    };
     let status = assignment_status_label(current_state.display_name(), locale.current());
     let due_date = format_product_date(item.due_at, locale.current());
 
@@ -595,19 +573,17 @@ fn AssignmentDetails(
                 p { class: "text-sm font-medium", "{locale.t(\"student.assignments.due_passed\")}" }
             }
             if content_ready {
-                if matches!(submission.read().as_ref(), Some(Ok(_))) {
+                if submission.is_some() {
                     AssignmentMilestones { state: current_state }
-                } else if matches!(submission.read().as_ref(), Some(Err(_))) {
-                    p { role: "alert", "{locale.t(\"student.assignments.receipt_load_error\")}" }
                 } else {
-                    p { role: "status", "{locale.t(\"student.assignments.details_loading\")}" }
+                    p { role: "alert", "{locale.t(\"student.assignments.receipt_load_error\")}" }
                 }
-                if let Some(Ok(Some(saved))) = submission.read().as_ref() {
+                if let Some(Some(saved)) = submission.as_ref() {
                     section { class: "space-y-2 rounded-lg border border-gray-200 p-4 dark:border-gray-700",
                         "data-testid": "accepted-submission-receipt",
                         h4 { class: "font-medium", "{locale.t(\"student.assignments.accepted_work\")}" }
                         p { class: "text-sm", "{locale.t(\"student.assignments.receipt_read_only\")}" }
-                        if let Some(Ok(state)) = eligibility.read().as_ref() {
+                        if let Some(state) = eligibility.as_ref() {
                             p { class: "text-sm", "{locale.t(\"student.assignments.attempt_number\")}: {saved.attempt_number} / {state.max_attempts}" }
                         } else {
                             p { class: "text-sm", "{locale.t(\"student.assignments.attempt_number\")}: {saved.attempt_number}" }
@@ -621,8 +597,8 @@ fn AssignmentDetails(
                     }
                 }
                 if current_state == StudentAssignmentPresentationState::Graded {
-                    match submission.read().as_ref() {
-                        Some(Ok(Some(saved))) => rsx! {
+                    match submission.as_ref() {
+                        Some(Some(saved)) => rsx! {
                             div { class: "et-assignment-notice et-assignment-notice--success rounded-lg p-4 text-sm",
                                 if let Some(grade) = saved.grade.as_ref() {
                                     p { class: "font-semibold", "{locale.t(\"student.assignments.grade_label\")}: {grade}" }
@@ -634,14 +610,14 @@ fn AssignmentDetails(
                                 }
                             }
                         },
-                        Some(Ok(None)) | Some(Err(_)) => rsx! {
+                        Some(None) | None => rsx! {
                             p { class: "et-assignment-detail-muted text-sm", "{locale.t(\"student.assignments.feedback_unavailable\")}" }
                         },
-                        None => rsx! { p { class: "et-assignment-detail-muted text-sm", "{locale.t(\"student.assignments.feedback_loading\")}" } },
+
                     }
                 }
-                match eligibility.read().as_ref() {
-                    Some(Ok(state)) => rsx! {
+                match eligibility.as_ref() {
+                    Some(state) => rsx! {
                         div { class: "space-y-2 rounded-lg border border-gray-200 p-4 dark:border-gray-700",
                             p { class: "text-sm", "{locale.t(\"student.assignments.attempts_used\")}: {state.used_attempts} / {state.max_attempts}" }
                             p { class: "text-sm", "{locale.t(\"student.assignments.attempts_remaining\")}: {state.remaining_attempts}" }
@@ -656,14 +632,11 @@ fn AssignmentDetails(
                             } else {
                                 p { role: "status", if state.graded || current_state == StudentAssignmentPresentationState::Graded { "{locale.t(\"student.assignments.graded_locked\")}" } else { "{locale.t(\"student.assignments.attempt_limit_reached\")}" } }
                             }
-                            button { class: "min-h-[44px] underline text-sm", onclick: move |_| refresh.call(()), "{locale.t(\"common.refresh\")}" }
                         }
                     },
-                    Some(Err(_)) => rsx! {
+                    None => rsx! {
                         p { role: "alert", "{locale.t(\"student.assignments.eligibility_error\")}" }
-                        button { class: "min-h-[44px] underline", onclick: move |_| refresh.call(()), "{locale.t(\"student.assignments.try_again\")}" }
                     },
-                    None => rsx! { p { role: "status", "{locale.t(\"student.assignments.details_loading\")}" } },
                 }
             }
         }

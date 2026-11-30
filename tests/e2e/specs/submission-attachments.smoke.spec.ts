@@ -76,21 +76,107 @@ for(const scenario of cases) {
     const dialog=page.getByRole('dialog');
     const text=dialog.getByLabel(fa?'ارسال من':'My submission',{exact:true});await expect(text).toBeEnabled();
     if(scenario.text)await text.fill(scenario.text);
-    const picker=dialog.getByLabel(fa?'افزودن فایل‌ها':'Add files',{exact:true});
-    await expect(picker).toBeEnabled();await picker.setInputFiles([...scenario.files]);
-    const submit=dialog.getByRole('button',{name:fa?'ارسال کار':'Submit work',exact:true});
-    const upload=dialog.getByRole('button',{name:fa?'بارگذاری / تلاش مجدد فایل‌ها':'Upload / retry files',exact:true});
-    await expect(upload).toBeEnabled();
+    const picker=dialog.getByLabel(fa?'انتخاب فایل‌ها':'Choose files',{exact:true});
+    await expect(picker).toBeEnabled();
     if(scenario.id===4) {
-      allowHttpResponse(`${root}/upload`,503);
+      await picker.setInputFiles({name:'empty.pdf',mimeType:'application/pdf',buffer:Buffer.alloc(0)});
+      await expect(dialog.locator('#submission-files-error')).toBeVisible();
+      await expect(dialog.getByTestId('submission-local-file')).toHaveCount(0);
+      await picker.setInputFiles({name:'wrong.txt',mimeType:'text/plain',buffer:Buffer.from('not a supported file')});
+      await expect(dialog.getByTestId('submission-local-file')).toHaveCount(0);
+      await picker.setInputFiles({name:'oversized.pdf',mimeType:'application/pdf',buffer:Buffer.alloc(10*1024*1024+1)});
+      await expect(dialog.getByTestId('submission-local-file')).toHaveCount(0);
+    }
+    const submit=dialog.getByRole('button',{name:fa?'ارسال تکلیف':'Send assignment',exact:true});
+    const upload=dialog.getByRole('button',{name:fa?/^بارگذاری فایل‌های انتخاب‌شده \(\d+\)$/:/^Upload selected files \(\d+\)$/});
+    if(scenario.id===4) {
+      // The real repository rejects an unsupported filename extension even
+      // when the browser reports a permitted MIME. The local row must remain removable.
+      await picker.setInputFiles({...originals.jpg,name:'scan.jfif'});
+      await page.route('**/api/submissions/attachments/reserve',async route=>{
+        const rejected=await route.fetch();
+        expect(rejected.ok()).toBeFalsy();
+        expect(await rejected.text()).toContain('attachment_invalid');
+        allowHttpResponse(`${root}/reserve`,rejected.status());
+        await route.fulfill({response:rejected});
+      });
       try {
-        expect((await api(page).post('http://127.0.0.1:9100/__e2e/storage-mode',{data:{mode:'unavailable'}})).ok()).toBeTruthy();
         await upload.click();
-        await expect(dialog.getByRole('alert')).toContainText('متن شما حفظ شده است');
+        await expect(picker).toBeEnabled();
+        const rejectedRow=dialog.getByTestId('submission-local-file');
+        await expect(rejectedRow).toHaveCount(1);
+        await expect(rejectedRow.getByText('بارگذاری تأیید نشد؛ دوباره تلاش کنید یا فایل را حذف کنید',{exact:true})).toBeVisible();
+        await rejectedRow.getByRole('button',{name:'حذف فایل',exact:true}).click();
+        await expect(rejectedRow).toHaveCount(0);
+        await expect(picker).toBeEnabled();
+        expect(await list(api(page),identityForTest.id)).toHaveLength(0);
+      } finally { await page.unroute('**/api/submissions/attachments/reserve'); }
+      // Invalid text is a definitive pre-commit rejection, not a lost response.
+      const oversized='x'.repeat(100001);
+      await text.fill(oversized);
+      await page.route('**/api/submissions/finalize',async route=>{
+        const rejected=await route.fetch();
+        expect(rejected.ok()).toBeFalsy();
+        expect(await rejected.text()).toContain('Invalid submission content');
+        allowHttpResponse('/api/submissions/finalize',rejected.status());
+        await route.fulfill({response:rejected});
+      });
+      try {
+        await submit.click();
+        await expect(dialog.getByRole('alert').filter({hasText:'پاسخ شما پذیرفته نشد'})).toBeVisible();
+        await expect(text).toHaveValue(oversized);
+        await expect(text).toBeEditable();
+        await expect(picker).toBeEnabled();
+        await expect(dialog.getByTestId('submission-receipt')).toHaveCount(0);
+        await text.fill(scenario.text);
+      } finally { await page.unroute('**/api/submissions/finalize'); }
+    }
+    await picker.setInputFiles([...scenario.files]);
+    await expect(upload).toBeEnabled();
+    await expect(upload).toHaveText(fa?`بارگذاری فایل‌های انتخاب‌شده (${scenario.files.length})`:`Upload selected files (${scenario.files.length})`);
+    await expect(picker).toHaveClass(/sr-only/);
+    await expect(dialog.getByText(fa?'انتخاب شده؛ هنوز بارگذاری نشده':'Selected — not uploaded',{exact:true})).toHaveCount(scenario.files.length);
+    if(scenario.id===4) {
+      // One upload fails before verification, a second commits but loses its
+      // response, and the third succeeds. Other files must continue independently.
+      allowHttpResponse(`${root}/upload`,503);
+      let calls=0;
+      let releaseUpload!:()=>void;
+      let uploadReached!:()=>void;
+      const heldUpload=new Promise<void>(resolve=>{releaseUpload=resolve;});
+      const reachedUpload=new Promise<void>(resolve=>{uploadReached=resolve;});
+      await page.route('**/api/submissions/attachments/upload?*',async route=>{
+        calls++;
+        if(calls===1) { uploadReached(); await heldUpload; await route.fulfill({status:503,body:'controlled failure'}); return; }
+        if(calls===2) {
+          const committed=await route.fetch();
+          expect(committed.ok()).toBeTruthy();
+          await route.fulfill({status:503,body:'controlled lost response'});
+          return;
+        }
+        await route.continue();
+      });
+      try {
+        await upload.click();
+        try {
+          await reachedUpload;
+          await expect(dialog.getByTestId('submission-upload-progress')).toContainText('1 / 3');
+          await expect(dialog.getByText('در حال بارگذاری و اعتبارسنجی…',{exact:true})).toBeVisible();
+          await expect(submit).toBeDisabled();
+          await expect(picker).toBeDisabled();
+          await page.keyboard.press('Escape');
+          await expect(dialog).toBeVisible();
+        } finally { releaseUpload(); }
+        await expect(picker).toBeEnabled();
         await expect(text).toHaveValue(scenario.text);
         await expect(submit).toBeDisabled();
-        await expect(upload).toBeEnabled();
-      } finally {await api(page).post('http://127.0.0.1:9100/__e2e/storage-mode',{data:{mode:'ready'}});}
+        await expect(dialog.getByTestId('submission-local-file')).toHaveCount(1);
+        await expect(dialog.getByText('بارگذاری تأیید نشد؛ دوباره تلاش کنید یا فایل را حذف کنید',{exact:true})).toBeVisible();
+        await expect(dialog.getByTestId('submission-files-count')).toContainText('2');
+        const before=await list(api(page),identityForTest.id);
+        expect(before).toHaveLength(3);
+        expect(before.filter((file:any)=>file.status==='ready')).toHaveLength(2);
+      } finally {await page.unroute('**/api/submissions/attachments/upload?*');}
     }
     let releaseList!:()=>void;
     let listReached!:()=>void;
@@ -98,7 +184,11 @@ for(const scenario of cases) {
     const reached=new Promise<void>(resolve=>{listReached=resolve;});
     await page.route('**/api/submissions/attachments/list*',async route=>{listReached();await held;await route.continue();});
     try {
-      await upload.click();
+      if(scenario.id===4) {
+        await dialog.getByRole('button',{name:'تلاش دوباره این فایل',exact:true}).click();
+      } else {
+        await upload.click();
+      }
       await reached;
       await expect(upload).toHaveCount(0);
       await expect(submit).toBeDisabled();
@@ -110,8 +200,39 @@ for(const scenario of cases) {
     const axe=await new AxeBuilder({page}).include('[role="dialog"]').withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();
     expect(axe.violations.filter(v=>v.impact==='serious'||v.impact==='critical')).toEqual([]);
     // Both locales expose the same file count and original bytes after finalize.
+    let firstReceipt:any;
+    if(scenario.id===4) {
+      allowHttpResponse('/api/submissions/finalize',503);
+      await page.route('**/api/submissions/finalize',async route=>{
+        const accepted=await route.fetch();
+        expect(accepted.ok()).toBeTruthy();
+        firstReceipt=await accepted.json();
+        await route.fulfill({status:503,body:'controlled lost finalize response'});
+      });
+      try {
+        await submit.click();
+        await expect(dialog.getByTestId('submission-receipt')).toHaveCount(0);
+        await expect(dialog.getByRole('button',{name:'تلاش دوباره برای همان ارسال',exact:true})).toBeEnabled();
+        await expect(text).toHaveValue(scenario.text);
+        await expect(text).not.toBeEditable();
+      } finally {await page.unroute('**/api/submissions/finalize');}
+    }
     const finalResponse=page.waitForResponse(r=>r.url().includes('/api/submissions/finalize'));
-    await submit.click();expect((await finalResponse).ok()).toBeTruthy();await expect(dialog).toHaveCount(0);
+    if(scenario.id===4) {
+      await dialog.getByRole('button',{name:'تلاش دوباره برای همان ارسال',exact:true}).click();
+    } else {
+      await submit.click();
+    }
+    const accepted=await finalResponse;expect(accepted.ok()).toBeTruthy();
+    const receipt=await accepted.json();
+    if(scenario.id===4) expect(receipt).toEqual(firstReceipt);
+    const visibleReceipt=dialog.getByTestId('submission-receipt');
+    await expect(visibleReceipt).toBeVisible();
+    await expect(visibleReceipt).toContainText(fa?'ارسال شد!':'Sent!');
+    expect(receipt.accepted_file_count).toBe(scenario.files.length);
+    await expect(visibleReceipt).toContainText(String(receipt.accepted_file_count));
+    await visibleReceipt.getByRole('button',{name:fa?'بستن':'Close',exact:true}).click();
+    await expect(dialog).toHaveCount(0);
     const files=await list(api(page),identityForTest.id);expect(files).toHaveLength(scenario.files.length);
     expect(files.every((f:any)=>f.status==='submitted')).toBeTruthy();
     for(const file of files) {

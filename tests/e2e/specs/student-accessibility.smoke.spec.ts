@@ -68,7 +68,7 @@ for (const scenario of [
     work: 'ارسال من',
   },
 ]) {
-  test(`student assignment filters and submission editor are accessible in ${scenario.locale} @smoke @final @student @accessibility @rtl @workflow-truth`, async ({ page }) => {
+  test(`student assignment filters and submission editor are accessible in ${scenario.locale} @smoke @final @student @accessibility @rtl @workflow-truth`, async ({ page }, info) => {
     await openAssignments(page, scenario.locale);
 
     const allFilter = page.getByRole('button', { name: scenario.all, exact: true });
@@ -105,7 +105,58 @@ for (const scenario of [
     await page.keyboard.press('Tab');
     await expect(editor).toBeFocused();
 
+    const picker = dialog.getByLabel(scenario.locale === 'fa' ? 'انتخاب فایل‌ها' : 'Choose files', { exact: true });
+    await expect(picker).toBeEnabled();
+    await page.keyboard.press('Tab');
+    await expect(picker).toBeFocused();
+    const label = dialog.locator('label[for="submission-files-picker"]');
+    const labelBox = await label.boundingBox();
+    expect(labelBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+
+    // Reflow at the project's narrow viewport and reduced motion. No data
+    // mutation is performed by this read-only journey.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    for (const width of [320, 375, 430, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      const footer = dialog.locator('.et-submission-composer__footer');
+      await expect(footer).toBeVisible();
+      const send = footer.getByRole('button', { name: scenario.locale === 'fa' ? 'ارسال تکلیف' : 'Send assignment', exact: true });
+      await expect(send).toBeDisabled();
+      const sendBox = await send.boundingBox();
+      expect(sendBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+      expect(sendBox?.x ?? -1).toBeGreaterThanOrEqual(0);
+      expect((sendBox?.x ?? 0) + (sendBox?.width ?? 0)).toBeLessThanOrEqual(width + 1);
+      expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBeTruthy();
+      for (const dark of [false, true]) {
+        await page.evaluate(value => document.documentElement.classList.toggle('dark', value), dark);
+        // A theme change can repaint the dialog and descendants on different frames.
+        // Require the real rendered foreground and background to reach the paired tokens.
+        await expect.poll(() => dialog.locator('.et-submission-composer').evaluate((element, isDark) => {
+          const style = getComputedStyle(element);
+          return style.color === (isDark ? 'rgb(243, 245, 255)' : 'rgb(27, 32, 65)')
+            && style.backgroundColor === (isDark ? 'rgb(27, 32, 57)' : 'rgb(255, 255, 255)');
+        }, dark)).toBeTruthy();
+        await expectNoSeriousAxeViolations(page, '[role="dialog"]');
+        if (width === 320 || width === 1280) {
+          await info.attach(`student-composer-${scenario.locale}-${width}-${dark ? 'dark' : 'light'}`, {
+            body: await dialog.screenshot({ animations: 'disabled' }),
+            contentType: 'image/png',
+          });
+        }
+      }
+    }
+    // Chromium CSS zoom supplies an explicit 200% layout stress case.
+    // Unlike pinch zoom, this increases the size of the rendered controls.
+    await page.evaluate(() => { document.documentElement.style.zoom = '2'; });
+    try {
+      const body = dialog.locator('.et-ui-dialog__body');
+      expect(await body.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBeTruthy();
+      await expect(dialog.getByRole('button', { name: scenario.locale === 'fa' ? 'ارسال تکلیف' : 'Send assignment', exact: true })).toBeVisible();
+    } finally {
+      await page.evaluate(() => { document.documentElement.style.zoom = ''; });
+    }
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(card.getByRole('button', { name: scenario.start, exact: true })).toBeFocused();
   });
 }

@@ -15,6 +15,7 @@ use api::server_functions::dashboard_functions::{
 };
 use api::server_functions::submission_functions::{
     finalize_student_submission, get_student_submission_eligibility, get_submission_for_assignment,
+    SubmissionResponse,
 };
 use dioxus::prelude::*;
 
@@ -42,7 +43,36 @@ pub fn StudentAssignments() -> Element {
     let locale = use_locale();
     let mut filter = use_signal(|| "all".to_string());
     let mut modal = use_signal(|| AssignmentModal::None);
+    let mut return_assignment_focus = use_signal(|| None::<String>);
     let mut resource = use_resource(move || async move { get_student_assignments().await });
+
+    use_effect(move || {
+        if modal() == AssignmentModal::None && resource.read().is_some() {
+            if let Some(id) = return_assignment_focus() {
+                #[cfg(target_arch = "wasm32")]
+                {
+                    use wasm_bindgen::JsCast;
+                    if let Some(element) = web_sys::window()
+                        .and_then(|window| window.document())
+                        .and_then(|document| {
+                            document.get_element_by_id(&id).or_else(|| {
+                                document.get_element_by_id(&format!(
+                                    "student-assignment-filter-{}",
+                                    filter()
+                                ))
+                            })
+                        })
+                        .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
+                    {
+                        let _ = element.focus();
+                    }
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                let _ = id;
+                return_assignment_focus.set(None);
+            }
+        }
+    });
 
     rsx! {
         div { class: "et-student-assignments space-y-6",
@@ -98,7 +128,10 @@ pub fn StudentAssignments() -> Element {
                                 for assignment in visible {
                                     StudentAssignmentCard {
                                         assignment,
-                                        on_open: move |(id, state)| modal.set(AssignmentModal::Details(id, state)),
+                                        on_open: move |(id, state)| {
+                                            return_assignment_focus.set(Some(format!("student-assignment-action-{id}")));
+                                            modal.set(AssignmentModal::Details(id, state));
+                                        },
                                     }
                                 }
                             }
@@ -161,6 +194,7 @@ fn AssignmentFilter(value: &'static str, label: String, filter: Signal<String>) 
     let active = filter() == value;
     rsx! {
         button {
+            id: "student-assignment-filter-{value}",
             class: if active {
                 "et-ui-button et-ui-button--md et-ui-button--primary"
             } else {
@@ -211,6 +245,7 @@ fn StudentAssignmentCard(
                 }
             }
             button {
+                id: "student-assignment-action-{id}",
                 class: "mt-4 et-ui-button et-ui-button--md et-ui-button--primary",
                 onclick: move |_| on_open.call((id.clone(), presentation_state)),
                 "{action}"
@@ -413,6 +448,14 @@ fn AssignmentWorkModal(
     let id_for_submit = assignment_id.clone();
     let mut content = use_signal(String::new);
     let mut initialized = use_signal(|| false);
+    let mut receipt = use_signal(|| None::<SubmissionResponse>);
+    let mut unconfirmed = use_signal(|| false);
+    let mut finalizing = use_signal(|| false);
+    let id_for_context = assignment_id.clone();
+    let assignment_context = use_resource(move || {
+        let id = id_for_context.clone();
+        async move { get_personalized_assignment(id).await }
+    });
     let mut revision = use_signal(|| None::<uuid::Uuid>);
     let mut finalization_intent = use_signal(|| None::<(String, Vec<uuid::Uuid>, uuid::Uuid)>);
     let attachments = use_signal(
@@ -437,10 +480,28 @@ fn AssignmentWorkModal(
 
     let empty_work_error = locale.t("student.assignments.enter_work");
     let save_failed_error = locale.t("student.assignments.submit_unconfirmed");
+    let invalid_work_error = locale.t("student.assignments.composer_invalid_work");
     let conflict_error = locale.t("student.assignments.submit_conflict");
     let limit_error = locale.t("student.assignments.attempt_limit_reached");
     let graded_error = locale.t("student.assignments.graded_locked");
     let mut write_blocked = use_signal(|| false);
+    let disabled_reason = if busy() {
+        Some("student.assignments.composer_busy")
+    } else if write_blocked() {
+        Some("student.assignments.composer_review_latest")
+    } else if !initialized() {
+        Some("student.assignments.saved_work_loading")
+    } else if !eligible {
+        Some("student.assignments.composer_ineligible")
+    } else if !files_loaded() {
+        Some("submission.files.refreshing")
+    } else if unuploaded() {
+        Some("submission.files.upload_before_submit")
+    } else if content().trim().is_empty() && attachments().is_empty() {
+        Some("student.assignments.enter_work")
+    } else {
+        None
+    };
     let submit = move |_| {
         if !eligible
             || busy()
@@ -457,9 +518,11 @@ fn AssignmentWorkModal(
             return;
         }
         busy.set(true);
+        finalizing.set(true);
         error.set(None);
         let id = id_for_submit.clone();
         let save_failed_error = save_failed_error.clone();
+        let invalid_work_error = invalid_work_error.clone();
         let conflict_error = conflict_error.clone();
         let limit_error = limit_error.clone();
         let graded_error = graded_error.clone();
@@ -482,10 +545,20 @@ fn AssignmentWorkModal(
         };
         spawn(async move {
             match finalize_student_submission(id, text, token, expected_revision, ids).await {
-                Ok(_) => on_saved.call(()),
+                Ok(accepted) => {
+                    receipt.set(Some(accepted));
+                    unconfirmed.set(false);
+                    finalizing.set(false);
+                    busy.set(false);
+                }
                 Err(failure) => {
                     let raw = failure.to_string();
-                    let message = if raw.contains("submission_conflict") {
+                    let message = if raw.contains("Invalid submission content") {
+                        // The server rejects invalid content before accepting an attempt.
+                        // Let the student correct the answer without losing the draft.
+                        unconfirmed.set(false);
+                        invalid_work_error
+                    } else if raw.contains("submission_conflict") {
                         write_blocked.set(true);
                         conflict_error
                     } else if raw.contains("submission_attempt_limit") {
@@ -497,9 +570,11 @@ fn AssignmentWorkModal(
                     } else {
                         // The response might be lost after commit. Preserve the
                         // request token and avoid falsely claiming failure.
+                        unconfirmed.set(true);
                         save_failed_error
                     };
                     error.set(Some(message));
+                    finalizing.set(false);
                     busy.set(false);
                 }
             }
@@ -510,8 +585,12 @@ fn AssignmentWorkModal(
         if busy() {
             return;
         }
+        if receipt().is_some() {
+            on_saved.call(());
+            return;
+        }
         #[cfg(target_arch = "wasm32")]
-        if !content().is_empty() || unuploaded() || !attachments().is_empty() {
+        if !content().is_empty() || unuploaded() || !attachments().is_empty() || unconfirmed() {
             let accepted = web_sys::window()
                 .and_then(|w| {
                     w.confirm_with_message(&locale.t("submission.files.discard"))
@@ -525,12 +604,33 @@ fn AssignmentWorkModal(
         on_close.call(());
     });
     rsx! {
-        Modal {
+        crate::ui::Dialog {
             title: locale.t("student.assignments.work_title"),
             open: true,
+            busy: busy(),
+            close_label: locale.t("common.close"),
             on_close: request_close,
             children: rsx! {
-                div { class: "space-y-5",
+                div { class: "et-submission-composer min-w-0 space-y-5",
+                    if let Some(accepted) = receipt() {
+                        section { class: "space-y-3 rounded-xl border border-gray-200 p-4 dark:border-gray-700", role: "status", "data-testid": "submission-receipt",
+                            h3 { class: "text-xl font-semibold", "{locale.t(\"student.assignments.composer_sent\")}" }
+                            p { "{locale.t(\"student.assignments.composer_received\")}" }
+                            p { "{locale.t(\"student.assignments.attempt_number\")}: {accepted.attempt_number}" }
+                            if let Some(timestamp) = accepted.submitted_at.as_deref() {
+                                p { "{locale.t(\"student.assignments.accepted_at\")}: {format_product_datetime_text(timestamp, locale.current())}" }
+                            }
+                            p { "{locale.t(\"student.assignments.accepted_file_count\")}: {accepted.accepted_file_count}" }
+                            button { class: "et-ui-button et-ui-button--lg et-ui-button--primary", onclick: move |_| on_saved.call(()), "{locale.t(\"common.close\")}" }
+                        }
+                    } else {
+                    if let Some(Ok(Some(item))) = assignment_context.read().as_ref() {
+                        h3 { class: "break-words text-xl font-semibold", "{item.title}" }
+                        p { class: "text-sm", "{locale.t(\"student.assignments.due_label\")}: {format_product_date(item.due_at, locale.current())}" }
+                        if item.due_at < chrono::Utc::now() {
+                            p { class: "text-sm font-medium", "{locale.t(\"student.assignments.composer_late\")}" }
+                        }
+                    }
                     match existing.read().as_ref() {
                         None => rsx! { p { class: "text-sm text-gray-500", "{locale.t(\"student.assignments.saved_work_loading\")}" } },
                         Some(Err(_)) => rsx! { p { class: "text-sm text-amber-700", "{locale.t(\"student.assignments.saved_work_load_error\")}" } },
@@ -540,51 +640,77 @@ fn AssignmentWorkModal(
                         div { class: "rounded-lg bg-red-50 p-3 text-sm text-red-800 dark:bg-red-900/20 dark:text-red-200", role: "alert", "{message}" }
                     }
                     if let Some(Ok(state)) = existing.read().as_ref() {
+                        if state.can_submit {
+                            p { class: "text-sm font-medium", "{locale.t(\"student.assignments.attempt_number\")}: {state.used_attempts + 1} / {state.max_attempts}" }
+                        }
                         p { class: "text-sm", "{locale.t(\"student.assignments.attempts_remaining\")}: {state.remaining_attempts}" }
                         if !state.can_submit {
                             p { role: "status", if state.graded { "{locale.t(\"student.assignments.graded_locked\")}" } else { "{locale.t(\"student.assignments.attempt_limit_reached\")}" } }
                         }
                     }
-                    div {
+                    div { class: "space-y-2",
+                        h3 { class: "font-semibold", "1. {locale.t(\"student.assignments.composer_answer\")}" }
                         label {
                             r#for: "student-assignment-work",
                             class: "mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300",
                             "{locale.t(\"student.assignments.work_title\")}"
                         }
+                        p { class: "text-sm", id: "student-assignment-work-help", "{locale.t(\"student.assignments.composer_optional_answer\")}" }
                         textarea {
                             id: "student-assignment-work",
+                            "aria-describedby": "student-assignment-work-help",
                             class: "min-h-64 w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 dark:border-gray-700 dark:bg-gray-900",
                             value: "{content}",
                             oninput: move |event| {
-                                if eligible && !busy() && !write_blocked() {
+                                if eligible && !busy() && !write_blocked() && !unconfirmed() {
                                     content.set(event.value());
                                 }
                             },
-                            readonly: busy() || !eligible || write_blocked(),
+                            readonly: busy() || !eligible || write_blocked() || unconfirmed(),
                         }
                     }
-                    if eligible && !write_blocked() {
+                    if eligible && !write_blocked() && !unconfirmed() {
+                        h3 { class: "font-semibold", "2. {locale.t(\"student.assignments.composer_files\")}" }
                         if let Ok(id)=uuid::Uuid::parse_str(&assignment_id) {
                             SubmissionFiles {assignment_id:id,editable:true,attachments,busy,loaded:files_loaded,unuploaded}
                         }
                     }
-                    div { class: "flex justify-end gap-3",
+                    div { class: "et-submission-composer__footer space-y-2",
+                        h3 { class: "font-semibold", "3. {locale.t(\"student.assignments.composer_review\")}" }
+                        if files_loaded() {
+                            p { class: "text-sm", "{locale.t(\"submission.files.verified_count\")}: {attachments().iter().filter(|file| file.status != api::server_functions::submission_attachment_functions::AttachmentStatus::Pending).count()}" }
+                        }
+                        if let Some(Ok(state)) = existing.read().as_ref() {
+                            p { class: "text-sm", "{locale.t(\"student.assignments.attempts_remaining\")}: {state.remaining_attempts}" }
+                            if state.can_submit && state.remaining_attempts == 1 {
+                                p { class: "text-sm font-medium", "{locale.t(\"student.assignments.composer_last_attempt\")}" }
+                            }
+                        }
+                        if let Some(reason) = disabled_reason {
+                            p { role: "status", id: "submission-send-reason", class: "text-sm", "{locale.t(reason)}" }
+                        }
+                        div { class: "flex flex-wrap justify-end gap-3",
                         button {
-                            class: "rounded-lg border border-gray-300 px-4 py-2 dark:border-gray-700",
+                            class: "et-ui-button et-ui-button--lg et-ui-button--secondary",
                             disabled: busy(),
                             onclick: move |_| request_close.call(()),
                             "{locale.t(\"common.cancel\")}"
                         }
                         button {
-                            class: "et-ui-button et-ui-button--md et-ui-button--primary",
-                            disabled: !eligible || busy() || unuploaded() || !files_loaded() || !initialized() || write_blocked(),
+                            class: "et-ui-button et-ui-button--lg et-ui-button--primary",
+                            disabled: disabled_reason.is_some(),
+                            "aria-describedby": if disabled_reason.is_some() { "submission-send-reason" } else { "" },
                             onclick: submit,
-                            if busy() {
+                            if finalizing() {
                                 "{locale.t(\"student.assignments.submitting\")}"
+                            } else if unconfirmed() {
+                                "{locale.t(\"student.assignments.composer_retry\")}"
                             } else {
                                 "{locale.t(\"student.assignments.submit_work\")}"
                             }
                         }
+                        }
+                    }
                     }
                 }
             }

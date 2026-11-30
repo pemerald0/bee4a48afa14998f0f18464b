@@ -311,10 +311,11 @@ for(const scenario of cases) {
 }
 
 test('upload retries, limits and incomplete finalization stay truthful @smoke @final @student @workflow-truth',async({page,browser},info)=>{
-  // This deliberately stateful journey now includes three accepted attempts,
-  // multiple login boundaries and a bounded 25-second cleanup poll. Keep the
-  // ordinary suite timeout unchanged; grant only this journey a 120s budget.
-  test.setTimeout(120_000);
+  // Three accepted attempts, isolated actors, two bounded 20-second receipt
+  // waits and a 25-second cleanup poll share this serial journey. Full browser
+  // acceptance reached the final grade-policy assertions at 120s under load.
+  // Bound only the aggregate journey at 180s; individual waits stay unchanged.
+  test.setTimeout(180_000);
   await page.addInitScript(()=>localStorage.setItem('edutalent_locale','en'));
   await login(api(page));const request=api(page);const {id,title}=identity(info.project.name,90);
   const token=randomUUID();let result=await reserve(request,id,originals.pdf,token);expect(result.ok(),`${result.status()}: ${(await result.text()).slice(0,1000)}`).toBeTruthy();const attachment=await result.json();
@@ -428,7 +429,7 @@ test('upload retries, limits and incomplete finalization stay truthful @smoke @f
     expect(oldReplay.ok()).toBeTruthy();expect(await oldReplay.json()).toEqual(first);
     expect((await request.post('/api/submissions/finalize',{data:{...data,content:'changed replay'}})).ok()).toBeFalsy();
     expect((await teacherRequest.post('/api/teacher/submissions/grade',{data:{submission_id:first.id,expected_revision:first.accepted_revision,grade:90,feedback:null}})).ok()).toBeFalsy();
-    // Keep the previous immutable receipt mounted while a second session sends
+    // Keep the previous immutable receipt mounted while canonical HTTP calls send
     // a newer attempt without originals. Both the text and files must follow
     // the accepted revision, not the old attachment component's cached list.
     await card.getByRole('button',{name:'View submitted work',exact:true}).click();

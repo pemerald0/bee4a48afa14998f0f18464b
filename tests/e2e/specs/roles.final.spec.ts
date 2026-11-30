@@ -193,7 +193,13 @@ test('student submission is graded by the authorized teacher and appears in pers
   const workEditor = page.getByRole('dialog').locator('textarea');
   await expect(workEditor).toBeVisible();
   await workEditor.fill(submittedWork);
-  await page.getByRole('dialog').getByRole('button', { name: 'Submit work', exact: true }).click();
+  const composer = page.getByRole('dialog');
+  await composer.getByRole('button', { name: 'Send assignment', exact: true }).click();
+  const receipt = composer.getByTestId('submission-receipt');
+  await expect(receipt).toBeVisible();
+  await expect(receipt).toContainText('Sent!');
+  await receipt.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(composer).toHaveCount(0);
   await expect(assignmentCard).toContainText('Submitted');
   await endSessionForRoleSwitch(page);
 

@@ -428,6 +428,13 @@ test('upload retries, limits and incomplete finalization stay truthful @smoke @f
     expect(oldReplay.ok()).toBeTruthy();expect(await oldReplay.json()).toEqual(first);
     expect((await request.post('/api/submissions/finalize',{data:{...data,content:'changed replay'}})).ok()).toBeFalsy();
     expect((await teacherRequest.post('/api/teacher/submissions/grade',{data:{submission_id:first.id,expected_revision:first.accepted_revision,grade:90,feedback:null}})).ok()).toBeFalsy();
+    // Keep the previous immutable receipt mounted while a second session sends
+    // a newer attempt without originals. Both the text and files must follow
+    // the accepted revision, not the old attachment component's cached list.
+    await card.getByRole('button',{name:'View submitted work',exact:true}).click();
+    await expect(acceptedWork).toContainText('second accepted answer');
+    await expect(acceptedWork).toContainText('2 / 3');
+    await expect(acceptedWork.getByRole('button',{name:'Download original',exact:true})).toHaveCount(1);
     const thirdData={...secondData,content:'third accepted answer',expected_revision:receipt2.accepted_revision,request_id:randomUUID(),attachment_ids:[]};
     const competingData={...thirdData,content:'competing third answer',request_id:randomUUID()};
     const [third,competing]=await Promise.all([request.post('/api/submissions/finalize',{data:thirdData}),request.post('/api/submissions/finalize',{data:competingData})]);
@@ -436,6 +443,11 @@ test('upload retries, limits and incomplete finalization stay truthful @smoke @f
     const receipt3=await (third.ok()?third:competing).json();
     const retry=await request.post('/api/submissions/finalize',{data:winner});expect(retry.ok()).toBeTruthy();expect(await retry.json()).toEqual(receipt3);
     expect(receipt3).toMatchObject({attempt_number:3,accepted_file_count:0});
+    await expect(acceptedWork).toContainText(winner.content,{timeout:20_000});
+    await expect(acceptedWork).toContainText('3 / 3');
+    await expect(acceptedWork.getByRole('button',{name:'Download original',exact:true})).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(details).toHaveCount(0);
     expect(await eligibility()).toMatchObject({used_attempts:3,remaining_attempts:0,can_submit:false});
     expect((await request.post('/api/submissions/finalize',{data:{...thirdData,request_id:randomUUID(),expected_revision:receipt3.accepted_revision}})).ok()).toBeFalsy();
     expect((await list(request,id))).toHaveLength(0);

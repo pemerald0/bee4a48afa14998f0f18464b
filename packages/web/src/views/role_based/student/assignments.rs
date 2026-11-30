@@ -652,7 +652,7 @@ fn AssignmentDetails(
                         }
                         p { class: "text-sm", "{locale.t(\"student.assignments.accepted_file_count\")}: {saved.accepted_file_count}" }
                         p { class: "whitespace-pre-wrap break-words text-sm", "{saved.content}" }
-                        if let Ok(id) = uuid::Uuid::parse_str(&item.id) { SubmittedOriginals {assignment_id:id} }
+                        if let Ok(id) = uuid::Uuid::parse_str(&item.id) { SubmittedOriginals {key:"{saved.revision}",assignment_id:id} }
                     }
                 }
                 if current_state == StudentAssignmentPresentationState::Graded {

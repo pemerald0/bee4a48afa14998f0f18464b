@@ -230,6 +230,7 @@ test('student submission is graded by the authorized teacher and appears in pers
   expect(labelledBy).toMatch(/^et-dialog-title-/);
   await expect(gradingDialog.locator(`#${labelledBy}`)).toContainText('Grade Submission');
   await gradingDialog.locator('input[type="number"]').fill('91');
+  await testInfo.attach(`teacher-grade-handoff-${testInfo.project.name}`,{body:await gradingDialog.screenshot({animations:'disabled'}),contentType:'image/png'});
   await gradingDialog.locator('textarea').fill(feedback);
   await gradingDialog.getByRole('button', { name: /Save Grade$/ }).click();
   await expect(gradingDialog).toHaveCount(0);

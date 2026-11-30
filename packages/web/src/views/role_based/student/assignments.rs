@@ -207,8 +207,10 @@ fn use_assignment_focus_refresh(refresh: Callback<()>) {
         use_drop(move || {
             if let Some(listener) = listener {
                 let (window, callback) = listener.as_ref();
-                let _ = window
-                    .remove_event_listener_with_callback("focus", callback.as_ref().unchecked_ref());
+                let _ = window.remove_event_listener_with_callback(
+                    "focus",
+                    callback.as_ref().unchecked_ref(),
+                );
             }
         });
     }

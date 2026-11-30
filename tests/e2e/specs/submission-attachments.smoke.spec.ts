@@ -256,7 +256,39 @@ for(const scenario of cases) {
     await expect(page.getByRole('dialog').getByRole('button',{name:fa?'ارسال دوباره':'Submit a new attempt',exact:true})).toHaveCount(0);
     await expect(persisted.locator('textarea')).toHaveCount(0);
     if(scenario.text) await expect(persisted).toContainText(scenario.text);
-    await info.attach(`accepted-receipt-${scenario.locale}-${info.project.name}`,{body:await page.getByRole('dialog').screenshot({animations:'disabled'}),contentType:'image/png'});
+    const receiptDialog=page.getByRole('dialog');
+    await info.attach(`accepted-receipt-${scenario.locale}-${info.project.name}`,{body:await receiptDialog.screenshot({animations:'disabled'}),contentType:'image/png'});
+    // One file-only journey per language exercises the complete reflow matrix.
+    if(scenario.id===1 || scenario.id===2) {
+      const originalViewport=page.viewportSize();
+      const originalDark=await page.evaluate(()=>document.documentElement.classList.contains('dark'));
+      await page.emulateMedia({reducedMotion:'reduce'});
+      try {
+        for(const width of [320,375,430,1280]) {
+          await page.setViewportSize({width,height:800});
+          for(const dark of [false,true]) {
+            await page.evaluate(value=>document.documentElement.classList.toggle('dark',value),dark);
+            await expect.poll(()=>receiptDialog.getByTestId('assignment-milestones').evaluate(el=>{
+              const style=getComputedStyle(el);
+              return style.color;
+            })).toBe(dark?'rgb(243, 245, 255)':'rgb(27, 32, 65)');
+            await expect(receiptDialog.getByTestId('assignment-milestones').locator('[aria-current="step"]')).toBeVisible();
+            expect(await receiptDialog.locator('.et-ui-dialog__body').evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
+            const downloadBox=await persisted.getByRole('button',{name:fa?'دریافت اصل فایل':'Download original',exact:true}).first().boundingBox();
+            expect(downloadBox?.height??0).toBeGreaterThanOrEqual(44);
+            const axe=await new AxeBuilder({page}).include('[role="dialog"]').withTags(['wcag2a','wcag2aa','wcag21aa','wcag22aa']).analyze();
+            expect(axe.violations.filter(v=>v.impact==='serious'||v.impact==='critical')).toEqual([]);
+            if(width===320||width===1280) await info.attach(`student-receipt-${scenario.locale}-${width}-${dark?'dark':'light'}`,{body:await receiptDialog.screenshot({animations:'disabled'}),contentType:'image/png'});
+          }
+        }
+        await page.evaluate(()=>{document.documentElement.style.zoom='2';});
+        expect(await receiptDialog.locator('.et-ui-dialog__body').evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
+        await expect(persisted.getByRole('button',{name:fa?'دریافت اصل فایل':'Download original',exact:true}).first()).toBeVisible();
+      } finally {
+        await page.evaluate(value=>{document.documentElement.style.zoom='';document.documentElement.classList.toggle('dark',value);},originalDark);
+        if(originalViewport)await page.setViewportSize(originalViewport);
+      }
+    }
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await login(api(page),'e2e-attachment-teacher@example.test');

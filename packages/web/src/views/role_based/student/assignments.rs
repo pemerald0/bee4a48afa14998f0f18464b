@@ -616,6 +616,9 @@ fn AssignmentWorkModal(
                     if let Some(Ok(Some(item))) = assignment_context.read().as_ref() {
                         h3 { class: "break-words text-xl font-semibold", "{item.title}" }
                         p { class: "text-sm", "{locale.t(\"student.assignments.due_label\")}: {format_product_date(item.due_at, locale.current())}" }
+                        if item.due_at < chrono::Utc::now() {
+                            p { class: "text-sm font-medium", "{locale.t(\"student.assignments.composer_late\")}" }
+                        }
                     }
                     match existing.read().as_ref() {
                         None => rsx! { p { class: "text-sm text-gray-500", "{locale.t(\"student.assignments.saved_work_loading\")}" } },
@@ -668,6 +671,9 @@ fn AssignmentWorkModal(
                         }
                         if let Some(Ok(state)) = existing.read().as_ref() {
                             p { class: "text-sm", "{locale.t(\"student.assignments.attempts_remaining\")}: {state.remaining_attempts}" }
+                            if state.can_submit && state.remaining_attempts == 1 {
+                                p { class: "text-sm font-medium", "{locale.t(\"student.assignments.composer_last_attempt\")}" }
+                            }
                         }
                         if let Some(reason) = disabled_reason {
                             p { role: "status", id: "submission-send-reason", class: "text-sm", "{locale.t(reason)}" }

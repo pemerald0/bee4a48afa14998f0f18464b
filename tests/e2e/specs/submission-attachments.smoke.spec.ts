@@ -99,9 +99,13 @@ for(const scenario of cases) {
       // response, and the third succeeds. Other files must continue independently.
       allowHttpResponse(`${root}/upload`,503);
       let calls=0;
+      let releaseUpload!:()=>void;
+      let uploadReached!:()=>void;
+      const heldUpload=new Promise<void>(resolve=>{releaseUpload=resolve;});
+      const reachedUpload=new Promise<void>(resolve=>{uploadReached=resolve;});
       await page.route('**/api/submissions/attachments/upload?*',async route=>{
         calls++;
-        if(calls===1) { await route.fulfill({status:503,body:'controlled failure'}); return; }
+        if(calls===1) { uploadReached(); await heldUpload; await route.fulfill({status:503,body:'controlled failure'}); return; }
         if(calls===2) {
           const committed=await route.fetch();
           expect(committed.ok()).toBeTruthy();
@@ -112,6 +116,15 @@ for(const scenario of cases) {
       });
       try {
         await upload.click();
+        try {
+          await reachedUpload;
+          await expect(dialog.getByTestId('submission-upload-progress')).toContainText('1 / 3');
+          await expect(dialog.getByText('در حال بارگذاری و اعتبارسنجی…',{exact:true})).toBeVisible();
+          await expect(submit).toBeDisabled();
+          await expect(picker).toBeDisabled();
+          await page.keyboard.press('Escape');
+          await expect(dialog).toBeVisible();
+        } finally { releaseUpload(); }
         await expect(picker).toBeEnabled();
         await expect(text).toHaveValue(scenario.text);
         await expect(submit).toBeDisabled();

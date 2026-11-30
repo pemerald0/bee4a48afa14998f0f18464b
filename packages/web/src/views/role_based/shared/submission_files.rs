@@ -41,6 +41,7 @@ pub fn SubmissionFiles(
     let mut reused_originals = use_signal(Vec::<Uuid>::new);
     let mut error = use_signal(|| false);
     let mut active_upload = use_signal(|| None::<(Uuid, bool)>);
+    let mut batch_position = use_signal(|| None::<(usize, usize)>);
     let mut failed_uploads = use_signal(Vec::<Uuid>::new);
     let mut epoch = use_signal(|| 0_u64);
     let mut current = use_resource(move || {
@@ -119,7 +120,9 @@ pub fn SubmissionFiles(
         spawn(async move {
             #[cfg(target_arch = "wasm32")]
             {
-                for file in selected {
+                let total = selected.len();
+                for (index, file) in selected.into_iter().enumerate() {
+                    batch_position.set(Some((index + 1, total)));
                     let intent = file.intent(assignment_id);
                     active_upload.set(Some((file.request_id, false)));
                     let request_id = file.request_id;
@@ -169,6 +172,7 @@ pub fn SubmissionFiles(
                 // Refresh even after failure: a lost response may have committed
                 // the intent or verified bytes. The same token remains retryable.
                 active_upload.set(None);
+                batch_position.set(None);
                 loaded.set(false);
                 epoch.set(epoch() + 1);
             }
@@ -333,7 +337,15 @@ pub fn SubmissionFiles(
                     p {role:"status", "{locale.t(\"submission.files.upload_before_submit\")}"}
                 }
             }
-            if busy() { p {role:"status","aria-live":"polite","{locale.t(\"submission.files.working\")}"} }
+            if busy() {
+                p {role:"status","aria-live":"polite","data-testid":"submission-upload-progress",
+                    if let Some((position, total)) = batch_position() {
+                        "{locale.t(\"submission.files.processing_file\")}: {position} / {total}"
+                    } else {
+                        "{locale.t(\"submission.files.working\")}"
+                    }
+                }
+            }
         }
     }
 }

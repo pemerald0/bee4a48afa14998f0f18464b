@@ -68,7 +68,7 @@ for (const scenario of [
     work: 'ارسال من',
   },
 ]) {
-  test(`student assignment filters and submission editor are accessible in ${scenario.locale} @smoke @final @student @accessibility @rtl @workflow-truth`, async ({ page }) => {
+  test(`student assignment filters and submission editor are accessible in ${scenario.locale} @smoke @final @student @accessibility @rtl @workflow-truth`, async ({ page }, info) => {
     await openAssignments(page, scenario.locale);
 
     const allFilter = page.getByRole('button', { name: scenario.all, exact: true });
@@ -127,7 +127,26 @@ for (const scenario of [
       expect(sendBox?.x ?? -1).toBeGreaterThanOrEqual(0);
       expect((sendBox?.x ?? 0) + (sendBox?.width ?? 0)).toBeLessThanOrEqual(width + 1);
       expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBeTruthy();
-      await expectNoSeriousAxeViolations(page, '[role="dialog"]');
+      for (const dark of [false, true]) {
+        await page.evaluate(value => document.documentElement.classList.toggle('dark', value), dark);
+        await expectNoSeriousAxeViolations(page, '[role="dialog"]');
+        if (width === 320 || width === 1280) {
+          await info.attach(`student-composer-${scenario.locale}-${width}-${dark ? 'dark' : 'light'}`, {
+            body: await dialog.screenshot({ animations: 'disabled' }),
+            contentType: 'image/png',
+          });
+        }
+      }
+    }
+    // Chromium CSS zoom supplies an explicit 200% layout stress case.
+    // Unlike pinch zoom, this increases the size of the rendered controls.
+    await page.evaluate(() => { document.documentElement.style.zoom = '2'; });
+    try {
+      const body = dialog.locator('.et-ui-dialog__body');
+      expect(await body.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBeTruthy();
+      await expect(dialog.getByRole('button', { name: scenario.locale === 'fa' ? 'ارسال تکلیف' : 'Send assignment', exact: true })).toBeVisible();
+    } finally {
+      await page.evaluate(() => { document.documentElement.style.zoom = ''; });
     }
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);

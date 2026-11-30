@@ -106,7 +106,7 @@ for(const scenario of cases) {
         const rejectedRow=dialog.getByTestId('submission-local-file');
         await expect(rejectedRow).toHaveCount(1);
         await expect(rejectedRow.getByText('بارگذاری تأیید نشد؛ دوباره تلاش کنید یا فایل را حذف کنید',{exact:true})).toBeVisible();
-        await rejectedRow.getByRole('button',{name:'حذف',exact:true}).click();
+        await rejectedRow.getByRole('button',{name:'حذف فایل',exact:true}).click();
         await expect(rejectedRow).toHaveCount(0);
         await expect(picker).toBeEnabled();
         expect(await list(api(page),identityForTest.id)).toHaveLength(0);

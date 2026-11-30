@@ -123,7 +123,7 @@ test('student cannot submit a School B assignment by tampering its object ID @sm
     tamperObserved = true;
   });
 
-  await page.getByRole('button', { name: /submit work/i }).click();
+  await page.getByRole('button', { name: /^send assignment$/i }).click();
   await expect.poll(() => tamperObserved).toBeTruthy();
   expect(denialStatus).toBe(404);
   expect(denialBody).toMatch(/assignment not found|forbidden|unauthorized/i);

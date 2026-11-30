@@ -159,7 +159,7 @@ for(const scenario of cases) {
         await expect(dialog.getByTestId('submission-receipt')).toHaveCount(0);
         await expect(dialog.getByRole('button',{name:'تلاش دوباره برای همان ارسال',exact:true})).toBeEnabled();
         await expect(text).toHaveValue(scenario.text);
-        await expect(text).toHaveAttribute('readonly','');
+        await expect(text).not.toBeEditable();
       } finally {await page.unroute('**/api/submissions/finalize');}
     }
     const finalResponse=page.waitForResponse(r=>r.url().includes('/api/submissions/finalize'));

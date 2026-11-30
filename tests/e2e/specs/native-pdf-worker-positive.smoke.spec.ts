@@ -176,6 +176,29 @@ test('synthetic original PDF flows through real queue/worker and Teacher decisio
     });
   }
 
+  // Refresh or repeated requests for the exact approved artifact must reuse
+  // persisted evidence, never initiate an additional paid PDF request.
+  const storedResponse = await api(page).get(
+    `/api/ai-grading/suggestions/current?submission_id=${submission.id}`,
+  );
+  expect(storedResponse.ok()).toBeTruthy();
+  const stored = await storedResponse.json();
+  const exactRequest = {
+    submission_id: submission.id,
+    expected_revision: submission.revision,
+    expected_approval_id: stored.rubric_approval_id,
+  };
+  const replay = await api(page).post('/api/ai-grading/suggestions/generate-for-review', {
+    data: exactRequest,
+  });
+  expect(replay.ok()).toBeTruthy();
+  expect((await replay.json()).id).toBe(stored.id);
+  const afterReplay = await page.context().request.get(evidenceUrl);
+  expect(afterReplay.ok()).toBeTruthy();
+  expect((await afterReplay.json()).filter((call: { revision: string; submission_id?: string }) =>
+    realGateway ? call.revision === submission.revision : call.submission_id === submission.id,
+  )).toHaveLength(1);
+
   panel = await openReview();
   await expect(panel).toContainText('18.00 / 20');
   await expect(panel).toContainText('Synthetic PDF grading evidence: Teacher review required.');

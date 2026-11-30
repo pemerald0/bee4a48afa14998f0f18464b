@@ -57,7 +57,7 @@ test.afterEach(() => {
   assertNoConsoleErrors();
 });
 
-test('student PDF and teacher-approved rubric cannot bypass disabled school inference @smoke @final @teacher @student @ai-grading @security', async ({ page }, info) => {
+test('student PDF and teacher-approved rubric cannot bypass disabled school inference @smoke @final @teacher @student @ai-grading @security', async ({ page, browser }, info) => {
   test.setTimeout(120_000);
   const mobile = info.project.name.includes('mobile');
   const suffix = mobile ? '401' : '301';
@@ -107,7 +107,9 @@ test('student PDF and teacher-approved rubric cannot bypass disabled school infe
     data: { assignment_id: assignmentId },
   });
   expect(submitted.ok()).toBeTruthy();
-  expect((await submitted.json()).grade).toBeNull();
+  const submittedWork = await submitted.json();
+  expect(submittedWork.grade).toBeNull();
+  expect(submittedWork.revision).toBeTruthy();
 
   await login(page, 'e2e-attachment-teacher@example.test');
   await page.goto('/dashboard/submissions');
@@ -128,10 +130,14 @@ test('student PDF and teacher-approved rubric cannot bypass disabled school infe
 
   const name = panel.getByTestId('rubric-name');
   const points = panel.getByTestId('rubric-points');
-  await expect(name).toBeEditable();
-  await name.fill(locale === 'fa' ? 'دقت' : 'Accuracy');
-  await points.fill(locale === 'fa' ? '۲۰' : '20');
-  await expect(points).toHaveValue(locale === 'fa' ? '۲۰' : '20');
+  await expect(name.first()).toBeEditable();
+  await name.first().fill(locale === 'fa' ? 'استدلال' : 'Reasoning');
+  await points.first().fill(locale === 'fa' ? '۱۲' : '12');
+  await panel.getByTestId('rubric-add').click();
+  await name.nth(1).fill(locale === 'fa' ? 'دقت' : 'Accuracy');
+  await points.nth(1).fill(locale === 'fa' ? '۸' : '8');
+  await expect(points.first()).toHaveValue(locale === 'fa' ? '۱۲' : '12');
+  await expect(points.nth(1)).toHaveValue(locale === 'fa' ? '۸' : '8');
   const approve = panel.getByRole('button', {
     name: locale === 'fa' ? 'تأیید معیارها' : 'Approve rubric',
   });
@@ -147,10 +153,72 @@ test('student PDF and teacher-approved rubric cannot bypass disabled school infe
   const approved = await approval.json();
   expect(approved.custom_assignment_id).toBe(assignmentId);
   expect(approved.grade_scale).toBe(20);
-  expect(approved.criteria).toEqual([{
-    criterion_id: locale === 'fa' ? 'دقت' : 'Accuracy',
-    possible_points: 20,
-  }]);
+  const criteria = [
+    { criterion_id: locale === 'fa' ? 'استدلال' : 'Reasoning', possible_points: 12 },
+    { criterion_id: locale === 'fa' ? 'دقت' : 'Accuracy', possible_points: 8 },
+  ];
+  expect(approved.criteria).toEqual(criteria);
+  const persisted = () => request.get('/api/ai-grading/rubrics/current', {
+    params: { custom_assignment_id: assignmentId },
+  });
+  let current = await persisted();
+  expect(current.ok()).toBeTruthy();
+  expect(await current.json()).toMatchObject({ id: approved.id, criteria });
+  await expect(panel.getByTestId('approved-rubric')).toBeVisible();
+
+  // Another school cannot invoke the exact-revision endpoint, even knowing
+  // the immutable IDs. A wrong revision must fail before provider access.
+  const exactRequest = {
+    submission_id: submittedWork.id,
+    expected_revision: submittedWork.revision,
+    expected_approval_id: approved.id,
+  };
+  const path = '/api/ai-grading/suggestions/generate-for-review';
+  const stale = await request.post(path, {
+    data: { ...exactRequest, expected_revision: randomUUID() },
+  });
+  expect(stale.ok()).toBeFalsy();
+  expect(await stale.text()).toContain('grading.stale_submission');
+  const outsider = await browser.newContext({ baseURL: origin.origin });
+  try {
+    const other = await outsider.newPage();
+    await login(other, 'e2e-teacher-b@example.test');
+    expect((await api(other).post(path, { data: exactRequest })).ok()).toBeFalsy();
+    await login(other, 'e2e-student-b@example.test');
+    expect((await api(other).post(path, { data: exactRequest })).status()).toBe(403);
+  } finally {
+    await outsider.close();
+  }
+
+  // Revoke through the visible action; history remains immutable and the
+  // teacher must explicitly reapprove the edited rubric.
+  const revokeResponse = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/ai-grading/rubrics/revoke'
+  );
+  await panel.getByRole('button', {
+    name: locale === 'fa' ? 'لغو تأیید و ویرایش معیارها' : 'Revoke approval and edit rubric',
+  }).click();
+  const revoked = await revokeResponse;
+  expect(revoked.ok()).toBeTruthy();
+  expect(await revoked.json()).toBe(true);
+  await expect(points.first()).toHaveValue('12');
+  await expect(points.nth(1)).toHaveValue('8');
+  current = await persisted();
+  expect(current.ok()).toBeTruthy();
+  expect(await current.json()).toBeNull();
+  const again = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/ai-grading/rubrics/approve'
+  );
+  await approve.click();
+  const replacement = await again;
+  expect(replacement.ok()).toBeTruthy();
+  const reapproved = await replacement.json();
+  expect(reapproved.id).not.toBe(approved.id);
+  expect(reapproved.criteria).toEqual(criteria);
+  const old = await request.post(path, { data: exactRequest });
+  expect(old.ok()).toBeFalsy();
+  expect(await old.text()).toContain('grading.stale_submission');
+  await expect(panel.getByTestId('approved-rubric')).toBeVisible();
 
   const generate = panel.getByRole('button', {
     name: locale === 'fa' ? 'تولید پیشنهاد نمره' : 'Generate AI suggestion',
@@ -166,8 +234,8 @@ test('student PDF and teacher-approved rubric cannot bypass disabled school infe
   await generate.click();
   const denial = await denied;
   expect(denial.request().postDataJSON()).toMatchObject({
-    expected_revision: expect.any(String),
-    expected_approval_id: approved.id,
+    expected_revision: submittedWork.revision,
+    expected_approval_id: reapproved.id,
   });
   expect(await denial.text()).toContain('grading.pdf_school_disabled');
   await expect(panel.getByRole('status')).toContainText(

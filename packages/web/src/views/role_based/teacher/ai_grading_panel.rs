@@ -40,7 +40,10 @@ fn parse_points(points: &str) -> Option<f64> {
             other => other,
         })
         .collect();
-    normalized.parse::<f64>().ok().filter(|value| value.is_finite())
+    normalized
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite())
 }
 
 /// The existing server validator remains authoritative; form rows only normalize
@@ -337,12 +340,24 @@ mod tests {
             label: label.to_string(),
             points: points.to_string(),
         };
-        assert!(parse_teacher_criteria(&[row(0, "reasoning", "12"), row(1, "accuracy", "8")], 20).is_some());
-        assert!(parse_teacher_criteria(&[row(0, "استدلال", "۱۲"), row(1, "دقت", "۸")], 20).is_some());
+        assert!(parse_teacher_criteria(
+            &[row(0, "reasoning", "12"), row(1, "accuracy", "8")],
+            20
+        )
+        .is_some());
+        assert!(parse_teacher_criteria(
+            &[row(0, "استدلال", "۱۲"), row(1, "دقت", "۸")],
+            20
+        )
+        .is_some());
         assert!(parse_teacher_criteria(&[row(0, "", "20")], 20).is_none());
         assert!(parse_teacher_criteria(&[row(0, "wrong", "30")], 20).is_none());
         assert!(parse_teacher_criteria(&[row(0, "wrong", "-20")], 20).is_none());
         assert!(parse_teacher_criteria(&[row(0, "wrong", "NaN")], 20).is_none());
-        assert!(parse_teacher_criteria(&[row(0, "duplicate", "10"), row(1, "duplicate", "10")], 20).is_none());
+        assert!(parse_teacher_criteria(
+            &[row(0, "duplicate", "10"), row(1, "duplicate", "10")],
+            20
+        )
+        .is_none());
     }
 }

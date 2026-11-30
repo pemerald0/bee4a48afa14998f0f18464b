@@ -369,13 +369,8 @@ test('upload retries, limits and incomplete finalization stay truthful @smoke @f
     expect(await canonical.json()).toMatchObject({max_submission_attempts:3,submission_policy_version:2});
     expect((await teacherPolicy(1,2)).ok()).toBeFalsy();
   } finally { await teacherContext.close(); }
-  // Refresh the existing student session, not a new optimistic receipt.
-  if(info.project.name.includes('mobile')) {
-    await details.getByTestId('refresh-assignment-details').click();
-  } else {
-    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
-  }
-  await expect(acceptedWork).toContainText('1 / 3');
+  // The mounted receipt updates from canonical reads without a click or reload.
+  await expect(acceptedWork).toContainText('1 / 3',{timeout:20_000});
   await expect(acceptedWork).toContainText('preserved answer');
   await expect(acceptedWork.getByRole('button',{name:'Download original',exact:true})).toHaveCount(1);
   await expect(details.getByRole('button',{name:'Submit a new attempt',exact:true})).toBeEnabled();

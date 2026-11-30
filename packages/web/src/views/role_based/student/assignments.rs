@@ -57,6 +57,12 @@ pub fn StudentAssignments() -> Element {
         }
     });
     use_assignment_focus_refresh(refresh);
+    let poll_active = use_memo(move || {
+        !refreshing()
+            && modal() == AssignmentModal::None
+            && matches!(resource.read().as_ref(), Some(Ok(items)) if items.iter().any(|item| item.presentation_state == StudentAssignmentPresentationState::Submitted))
+    });
+    use_assignment_status_poll(poll_active, refresh);
 
     use_effect(move || {
         if modal() == AssignmentModal::None && resource.read().is_some() {
@@ -98,7 +104,7 @@ pub fn StudentAssignments() -> Element {
 
             div { class: "flex flex-wrap items-center gap-2",
                 button { class: "et-ui-button et-ui-button--lg et-ui-button--secondary", disabled: refreshing(), onclick: move |_| refresh.call(()), "{locale.t(\"common.refresh\")}" }
-                if refreshing() {
+                if refreshing() && resource.read().is_none() {
                     p { role: "status", "{locale.t(\"student.assignments.details_loading\")}" }
                 }
             }
@@ -145,6 +151,7 @@ pub fn StudentAssignments() -> Element {
                             div { class: "space-y-4",
                                 for assignment in visible {
                                     StudentAssignmentCard {
+                                        key: "{assignment.id}",
                                         assignment,
                                         on_open: move |(id, state)| {
                                             return_assignment_focus.set(Some(format!("student-assignment-action-{id}")));
@@ -196,19 +203,39 @@ fn use_assignment_focus_refresh(refresh: Callback<()>) {
         use wasm_bindgen::{closure::Closure, JsCast};
         let listener = use_hook(move || {
             let window = web_sys::window()?;
+            let document = window.document()?;
             let callback = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
-                refresh.call(());
+                if web_sys::window()
+                    .and_then(|window| window.document())
+                    .is_some_and(|document| !document.hidden())
+                {
+                    refresh.call(());
+                }
             });
             window
                 .add_event_listener_with_callback("focus", callback.as_ref().unchecked_ref())
                 .ok()?;
-            Some(std::rc::Rc::new((window, callback)))
+            if document
+                .add_event_listener_with_callback("visibilitychange", callback.as_ref().unchecked_ref())
+                .is_err()
+            {
+                let _ = window.remove_event_listener_with_callback(
+                    "focus",
+                    callback.as_ref().unchecked_ref(),
+                );
+                return None;
+            }
+            Some(std::rc::Rc::new((window, document, callback)))
         });
         use_drop(move || {
             if let Some(listener) = listener {
-                let (window, callback) = listener.as_ref();
+                let (window, document, callback) = listener.as_ref();
                 let _ = window.remove_event_listener_with_callback(
                     "focus",
+                    callback.as_ref().unchecked_ref(),
+                );
+                let _ = document.remove_event_listener_with_callback(
+                    "visibilitychange",
                     callback.as_ref().unchecked_ref(),
                 );
             }
@@ -216,6 +243,44 @@ fn use_assignment_focus_refresh(refresh: Callback<()>) {
     }
     #[cfg(not(target_arch = "wasm32"))]
     let _ = refresh;
+}
+
+/// A mounted active view gets at most twelve automatic checks.
+/// Focus and explicit refresh remain available after that budget is used.
+fn use_assignment_status_poll(active: Memo<bool>, refresh: Callback<()>) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use gloo_timers::callback::Timeout;
+        use std::{
+            cell::{Cell, RefCell},
+            rc::Rc,
+        };
+        let timer = use_hook(|| Rc::new(RefCell::new(None::<Timeout>)));
+        let remaining = use_hook(|| Rc::new(Cell::new(12_u8)));
+        let effect_timer = timer.clone();
+        use_effect(move || {
+            effect_timer.borrow_mut().take();
+            if active() && remaining.get() > 0 {
+                let remaining = remaining.clone();
+                let next = Timeout::new(5_000, move || {
+                    if active()
+                        && web_sys::window()
+                            .and_then(|window| window.document())
+                            .is_some_and(|document| !document.hidden())
+                    {
+                        remaining.set(remaining.get() - 1);
+                        refresh.call(());
+                    }
+                });
+                *effect_timer.borrow_mut() = Some(next);
+            }
+        });
+        use_drop(move || {
+            timer.borrow_mut().take();
+        });
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = (active, refresh);
 }
 
 fn assignment_matches_filter(state: StudentAssignmentPresentationState, filter: &str) -> bool {
@@ -278,7 +343,7 @@ fn AssignmentMilestones(state: StudentAssignmentPresentationState) -> Element {
         "student.assignments.milestone_feedback",
     ];
     rsx! {
-        ol { class: "et-assignment-milestones", "aria-label": locale.t("student.assignments.milestone_title"),
+        ol { class: "et-assignment-milestones", "aria-label": locale.t("student.assignments.milestone_title"), "aria-live": "polite",
             "data-testid": "assignment-milestones",
             for (index, key) in milestones.into_iter().enumerate() {
                 li {
@@ -390,6 +455,11 @@ fn AssignmentDetailModal(
         }
     });
     use_assignment_focus_refresh(refresh);
+    let poll_active = use_memo(move || {
+        !refreshing()
+            && matches!(details.read().as_ref(), Some(Ok(Some(item))) if item.delivery_state == "preparing")
+    });
+    use_assignment_status_poll(poll_active, refresh);
 
     rsx! {
         Modal {
@@ -400,7 +470,7 @@ fn AssignmentDetailModal(
                 div { class: "flex flex-wrap items-center gap-2",
                     button { class: "et-ui-button et-ui-button--lg et-ui-button--secondary", disabled: refreshing(), onclick: move |_| refresh.call(()), "data-testid": "refresh-assignment-details", "{locale.t(\"common.refresh\")}" }
                 }
-                if refreshing() {
+                if refreshing() && details.read().is_none() {
                     p { role: "status", "{locale.t(\"student.assignments.details_loading\")}" }
                 } else {
                 match details.read().as_ref() {
@@ -429,15 +499,40 @@ fn AssignmentDetails(
 ) -> Element {
     let locale = use_locale();
     let eligibility_id = item.id.clone();
+    let mut eligibility_loading = use_signal(|| true);
     let mut eligibility = use_resource(move || {
         let id = eligibility_id.clone();
-        async move { get_student_submission_eligibility(id).await }
+        async move {
+            let result = get_student_submission_eligibility(id).await;
+            eligibility_loading.set(false);
+            result
+        }
     });
     let submission_id = item.id.clone();
+    let mut submission_loading = use_signal(|| true);
     let mut submission = use_resource(move || {
         let id = submission_id.clone();
-        async move { get_submission_for_assignment(id).await }
+        async move {
+            let result = get_submission_for_assignment(id).await;
+            submission_loading.set(false);
+            result
+        }
     });
+    let refresh = Callback::new(move |_: ()| {
+        if !eligibility_loading() && !submission_loading() {
+            eligibility_loading.set(true);
+            submission_loading.set(true);
+            eligibility.restart();
+            submission.restart();
+        }
+    });
+    let poll_active = use_memo(move || {
+        !eligibility_loading()
+            && !submission_loading()
+            && matches!(eligibility.read().as_ref(), Some(Ok(_)))
+            && matches!(submission.read().as_ref(), Some(Ok(Some(saved))) if saved.grade.is_none())
+    });
+    use_assignment_status_poll(poll_active, refresh);
     let latest_is_graded = matches!(
         submission.read().as_ref(),
         Some(Ok(Some(saved))) if saved.grade.is_some()
@@ -561,12 +656,12 @@ fn AssignmentDetails(
                             } else {
                                 p { role: "status", if state.graded || current_state == StudentAssignmentPresentationState::Graded { "{locale.t(\"student.assignments.graded_locked\")}" } else { "{locale.t(\"student.assignments.attempt_limit_reached\")}" } }
                             }
-                            button { class: "min-h-[44px] underline text-sm", onclick: move |_| { eligibility.restart(); submission.restart(); }, "{locale.t(\"common.refresh\")}" }
+                            button { class: "min-h-[44px] underline text-sm", onclick: move |_| refresh.call(()), "{locale.t(\"common.refresh\")}" }
                         }
                     },
                     Some(Err(_)) => rsx! {
                         p { role: "alert", "{locale.t(\"student.assignments.eligibility_error\")}" }
-                        button { class: "min-h-[44px] underline", onclick: move |_| { eligibility.restart(); submission.restart(); }, "{locale.t(\"student.assignments.try_again\")}" }
+                        button { class: "min-h-[44px] underline", onclick: move |_| refresh.call(()), "{locale.t(\"student.assignments.try_again\")}" }
                     },
                     None => rsx! { p { role: "status", "{locale.t(\"student.assignments.details_loading\")}" } },
                 }

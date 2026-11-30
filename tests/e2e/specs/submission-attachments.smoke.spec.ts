@@ -76,11 +76,14 @@ for(const scenario of cases) {
     const dialog=page.getByRole('dialog');
     const text=dialog.getByLabel(fa?'ارسال من':'My submission',{exact:true});await expect(text).toBeEnabled();
     if(scenario.text)await text.fill(scenario.text);
-    const picker=dialog.getByLabel(fa?'افزودن فایل‌ها':'Add files',{exact:true});
+    const picker=dialog.getByLabel(fa?'انتخاب فایل‌ها':'Choose files',{exact:true});
     await expect(picker).toBeEnabled();await picker.setInputFiles([...scenario.files]);
     const submit=dialog.getByRole('button',{name:fa?'ارسال کار':'Submit work',exact:true});
-    const upload=dialog.getByRole('button',{name:fa?'بارگذاری / تلاش مجدد فایل‌ها':'Upload / retry files',exact:true});
+    const upload=dialog.getByRole('button',{name:fa?/^بارگذاری فایل‌های انتخاب‌شده \(\d+\)$/:/^Upload selected files \(\d+\)$/});
     await expect(upload).toBeEnabled();
+    await expect(upload).toHaveText(fa?`بارگذاری فایل‌های انتخاب‌شده (${scenario.files.length})`:`Upload selected files (${scenario.files.length})`);
+    await expect(picker).toHaveClass(/sr-only/);
+    await expect(dialog.getByText(fa?'انتخاب شده؛ هنوز بارگذاری نشده':'Selected — not uploaded',{exact:true})).toHaveCount(scenario.files.length);
     if(scenario.id===4) {
       allowHttpResponse(`${root}/upload`,503);
       try {
@@ -88,6 +91,7 @@ for(const scenario of cases) {
         await upload.click();
         await expect(dialog.getByRole('alert')).toContainText('متن شما حفظ شده است');
         await expect(text).toHaveValue(scenario.text);
+        await expect(dialog.getByText('بارگذاری تأیید نشد؛ دوباره تلاش کنید یا فایل را حذف کنید',{exact:true})).toBeVisible();
         await expect(submit).toBeDisabled();
         await expect(upload).toBeEnabled();
       } finally {await api(page).post('http://127.0.0.1:9100/__e2e/storage-mode',{data:{mode:'ready'}});}

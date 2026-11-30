@@ -56,7 +56,10 @@ pub fn StudentAssignments() -> Element {
                         .and_then(|window| window.document())
                         .and_then(|document| {
                             document.get_element_by_id(&id).or_else(|| {
-                                document.get_element_by_id(&format!("student-assignment-filter-{}", filter()))
+                                document.get_element_by_id(&format!(
+                                    "student-assignment-filter-{}",
+                                    filter()
+                                ))
                             })
                         })
                         .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())

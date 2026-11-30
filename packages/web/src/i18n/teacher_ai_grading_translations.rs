@@ -67,6 +67,12 @@ pub(crate) fn teacher_ai_grading_translation(
         (Locale::Fa, "ai_grading.unsupported_input") => Some("این ارسال محتوای قابل پشتیبانی برای تصحیح هوشمند ندارد. از نمره‌دهی دستی استفاده کنید."),
         (Locale::En, "ai_grading.stale") => Some("The submission or approved rubric changed. Reopen the latest submission before grading."),
         (Locale::Fa, "ai_grading.stale") => Some("ارسال یا معیار تأییدشده تغییر کرده است. پیش از نمره‌دهی آخرین ارسال را باز کنید."),
+        (Locale::En, "ai_grading.mode_label") => Some("Grading method"),
+        (Locale::Fa, "ai_grading.mode_label") => Some("روش نمره‌دهی"),
+        (Locale::En, "ai_grading.manual_mode") => Some("Grade manually"),
+        (Locale::Fa, "ai_grading.manual_mode") => Some("نمره‌دهی دستی"),
+        (Locale::En, "ai_grading.ai_mode") => Some("AI-assisted grading"),
+        (Locale::Fa, "ai_grading.ai_mode") => Some("تصحیح با کمک هوش مصنوعی"),
         _ => None,
     }
 }

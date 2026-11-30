@@ -74,6 +74,7 @@ pub(super) fn AiGradingPanel(
     custom_assignment_id: Uuid,
     grade_scale: i16,
     on_graded: EventHandler,
+    mut busy: Signal<bool>,
 ) -> Element {
     let locale = use_locale();
     let mut rows = use_signal(|| {
@@ -88,7 +89,6 @@ pub(super) fn AiGradingPanel(
         .iter()
         .filter_map(|row| parse_points(&row.points))
         .sum();
-    let mut busy = use_signal(|| false);
     let mut confirm_publish = use_signal(|| None::<Uuid>);
     let mut notice = use_signal(|| None::<String>);
     // Explicitly restart the resource once after each completed mutation.
@@ -163,6 +163,16 @@ pub(super) fn AiGradingPanel(
                 }
             }
 
+            button {
+                class: "et-ui-button et-ui-button--md et-ui-button--secondary min-h-[44px]",
+                "data-testid": "refresh-ai-grading",
+                disabled: busy() || loading,
+                onclick: move |_| {
+                    confirm_publish.set(None);
+                    evidence.restart();
+                },
+                "{locale.t(\"common.refresh\")}"
+            }
             if loading {
                 p { class: "text-sm text-gray-500", "{locale.t(\"common.loading\")}" }
             } else if read_failed {

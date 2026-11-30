@@ -63,6 +63,7 @@ for (const scenario of [
     await expect(dialog).toBeVisible();
     // The Material icon contributes text to the heading element, so exact
     // heading text locators are invalid even though the panel is visible.
+    await page.getByRole('dialog').getByTestId('grading-mode-ai').click();
     const panel = dialog.locator('section').filter({ hasText: scenario.title }).last();
     await expect(panel).toBeVisible();
     await expect(panel).toContainText(scenario.title);

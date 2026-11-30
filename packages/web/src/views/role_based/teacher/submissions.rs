@@ -5,7 +5,7 @@
 
 use crate::i18n::{format_product_datetime_text, use_locale, Locale, LocalizedGrade};
 use crate::views::role_based::components::DashboardSection;
-use crate::views::role_based::shared::common::Modal;
+use crate::ui::Dialog;
 use api::server_functions::dashboard_functions::{
     get_pending_submissions_for_teacher, get_submissions_for_assignment, grade_submission,
     TeacherSubmissionInfo,
@@ -332,13 +332,15 @@ fn GradeSubmissionModal(
 
     let mut feedback_value = use_signal(|| submission.feedback.clone().unwrap_or_default());
     let mut is_submitting = use_signal(|| false);
+    let mut ai_busy = use_signal(|| false);
+    let mut ai_mode = use_signal(|| false);
     let mut error_msg = use_signal(|| None::<String>);
 
     let submission_id = submission.id.clone();
     let expected_revision = submission.revision;
 
     let handle_submit = move |_| {
-        if is_submitting() {
+        if is_submitting() || ai_busy() || ai_mode() {
             return;
         }
         let locale = use_locale();
@@ -358,7 +360,7 @@ fn GradeSubmissionModal(
 
         // Validate range based on locale
         let max_grade = locale.max_grade();
-        if input_val < 0.0 || input_val > max_grade {
+        if !input_val.is_finite() || input_val < 0.0 || input_val > max_grade {
             error_msg.set(Some(format!(
                 "{} (0-{})",
                 locale.t("submissions.validation_range"),
@@ -396,10 +398,12 @@ fn GradeSubmissionModal(
     };
 
     rsx! {
-        Modal {
+        Dialog {
             title: locale.t("submissions.grade_modal_title"),
             open: true,
-            on_close: move |_| if !is_submitting() { on_close.call(()) },
+            busy: is_submitting() || ai_busy(),
+            close_label: locale.t("common.close"),
+            on_close: move |_| if !is_submitting() && !ai_busy() { on_close.call(()) },
             children: rsx! {
                 div {
                     class: "space-y-6",
@@ -430,19 +434,42 @@ fn GradeSubmissionModal(
                         }
                     }
 
-                    // Teacher-supervised AI grading never silently publishes.
-                    if let (Ok(submission_id), Ok(assignment_id)) = (
-                        uuid::Uuid::parse_str(&submission.id),
-                        uuid::Uuid::parse_str(&submission.custom_assignment_id),
-                    ) {
-                        super::ai_grading_panel::AiGradingPanel {
-                            submission_id,
-                            custom_assignment_id: assignment_id,
-                            grade_scale: submission.grade_scale,
-                            on_graded: on_graded.clone(),
+                    div { class: "flex flex-wrap gap-2",
+                        role: "group",
+                        "aria-label": "{locale.t(\"ai_grading.mode_label\")}",
+                        button {
+                            class: if !ai_mode() { "et-ui-button et-ui-button--md et-ui-button--primary min-h-[44px]" } else { "et-ui-button et-ui-button--md et-ui-button--secondary min-h-[44px]" },
+                            "aria-pressed": !ai_mode(),
+                            "data-testid": "grading-mode-manual",
+                            disabled: is_submitting() || ai_busy(),
+                            onclick: move |_| ai_mode.set(false),
+                            "{locale.t(\"ai_grading.manual_mode\")}"
+                        }
+                        if submission.grade.is_none() {
+                            button {
+                                class: if ai_mode() { "et-ui-button et-ui-button--md et-ui-button--primary min-h-[44px]" } else { "et-ui-button et-ui-button--md et-ui-button--secondary min-h-[44px]" },
+                                "aria-pressed": ai_mode(),
+                                "data-testid": "grading-mode-ai",
+                                disabled: is_submitting() || ai_busy(),
+                                onclick: move |_| ai_mode.set(true),
+                                "{locale.t(\"ai_grading.ai_mode\")}"
+                            }
                         }
                     }
-
+                    if ai_mode() {
+                        if let (Ok(submission_id), Ok(assignment_id)) = (
+                            uuid::Uuid::parse_str(&submission.id),
+                            uuid::Uuid::parse_str(&submission.custom_assignment_id),
+                        ) {
+                            super::ai_grading_panel::AiGradingPanel {
+                                submission_id,
+                                custom_assignment_id: assignment_id,
+                                grade_scale: submission.grade_scale,
+                                on_graded: on_graded.clone(),
+                                busy: ai_busy,
+                            }
+                        }
+                    } else {
                     // Grade input
                     div {
                         class: "space-y-2",
@@ -508,6 +535,7 @@ fn GradeSubmissionModal(
                                 span { class: "material-icons-outlined text-lg", "check" }
                                 "{locale.t(\"submissions.save_btn\")}" }
                         }
+                    }
                     }
                 }
             }

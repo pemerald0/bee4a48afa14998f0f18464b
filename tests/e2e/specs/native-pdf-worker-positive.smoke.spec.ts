@@ -117,6 +117,7 @@ test('synthetic original PDF flows through real queue/worker and Teacher decisio
       .locator('xpath=ancestor::div[contains(@class, "overflow-hidden")][1]');
     await expect(card).toBeVisible();
     await card.getByRole('button').last().click();
+    await page.getByRole('dialog').getByTestId('grading-mode-ai').click();
     const panel = page.getByRole('dialog').locator('section').filter({
       hasText: mobile ? 'دستیار تصحیح هوشمند' : 'AI grading assistant',
     }).last();

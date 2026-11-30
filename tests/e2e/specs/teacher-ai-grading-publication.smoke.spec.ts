@@ -94,6 +94,7 @@ test('teacher alone publishes synthetic AI suggestion; linked Parent and Student
   await card.getByRole('button').last().click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
+  await page.getByRole('dialog').getByTestId('grading-mode-ai').click();
   const panel = dialog.locator('section').filter({
     hasText: mobile ? 'دستیار تصحیح هوشمند' : 'AI grading assistant',
   }).last();

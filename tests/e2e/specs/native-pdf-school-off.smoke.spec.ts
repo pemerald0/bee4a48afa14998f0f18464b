@@ -158,13 +158,17 @@ test('student PDF and teacher-approved rubric cannot bypass disabled school infe
   await expect(generate).toBeVisible();
   // The disabled-school decision is a deliberately rejected server function
   // request. Allow only this exact route/status, not arbitrary HTTP errors.
-  const denialPath = '/api/ai-grading/suggestions/generate';
+  const denialPath = '/api/ai-grading/suggestions/generate-for-review';
   allowHttpResponse(denialPath, 500);
   const denied = page.waitForResponse(response =>
     new URL(response.url()).pathname === denialPath && response.status() === 500
   );
   await generate.click();
   const denial = await denied;
+  expect(denial.request().postDataJSON()).toMatchObject({
+    expected_revision: expect.any(String),
+    expected_approval_id: approved.id,
+  });
   expect(await denial.text()).toContain('grading.pdf_school_disabled');
   await expect(panel.getByRole('status')).toContainText(
     locale === 'fa' ? 'مدرسه مجوز تصحیح PDF را ندارد' : 'PDF grading is not approved for this school',

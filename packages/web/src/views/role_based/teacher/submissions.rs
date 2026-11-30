@@ -473,6 +473,7 @@ fn GradeSubmissionModal(
                         ) {
                             super::ai_grading_panel::AiGradingPanel {
                                 submission_id,
+                                expected_revision,
                                 custom_assignment_id: assignment_id,
                                 grade_scale: submission.grade_scale,
                                 on_graded: on_graded.clone(),

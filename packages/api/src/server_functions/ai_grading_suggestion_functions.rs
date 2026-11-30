@@ -171,6 +171,43 @@ pub async fn generate_teacher_grading_suggestion(
     }
 }
 
+/// Interactive review must bind the teacher's displayed attempt and approval
+/// before any cache lookup or provider egress. Keep the existing endpoint
+/// compatible with its callers; both paths use the same authorized core.
+#[post("/api/ai-grading/suggestions/generate-for-review")]
+pub async fn generate_teacher_grading_suggestion_for_review(
+    submission_id: Uuid,
+    expected_revision: Uuid,
+    expected_approval_id: Uuid,
+) -> Result<StoredGradingSuggestion, ServerFnError> {
+    #[cfg(feature = "server")]
+    {
+        let (user, pool) =
+            crate::server_functions::rls_helpers::extract_user_with_full_rls().await?;
+        if user.role != "Teacher"
+            || submission_id.is_nil()
+            || expected_revision.is_nil()
+            || expected_approval_id.is_nil()
+        {
+            return Err(ServerFnError::new("grading.forbidden"));
+        }
+        let user_id =
+            Uuid::parse_str(&user.id).map_err(|_| ServerFnError::new("grading.forbidden"))?;
+        generate_authorized_teacher_suggestion_for_revision(
+            &pool,
+            submission_id,
+            user_id,
+            Some((expected_revision, expected_approval_id)),
+        )
+        .await
+    }
+    #[cfg(not(feature = "server"))]
+    {
+        let _ = (submission_id, expected_revision, expected_approval_id);
+        Err(ServerFnError::new("server only"))
+    }
+}
+
 /// Shared audited core for both the Teacher HTTP endpoint and a separately
 /// authorized background worker. Caller MUST establish a live Teacher-scoped
 /// AuthorizedTx; this function never reads through a global system-job actor.

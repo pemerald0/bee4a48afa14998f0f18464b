@@ -73,6 +73,10 @@ pub(crate) fn teacher_ai_grading_translation(
         (Locale::Fa, "ai_grading.manual_mode") => Some("نمره‌دهی دستی"),
         (Locale::En, "ai_grading.ai_mode") => Some("AI-assisted grading"),
         (Locale::Fa, "ai_grading.ai_mode") => Some("تصحیح با کمک هوش مصنوعی"),
+        (Locale::En, "ai_grading.last_checked") => Some("Last checked"),
+        (Locale::Fa, "ai_grading.last_checked") => Some("آخرین بررسی"),
+        (Locale::En, "ai_grading.provider_unavailable") => Some("The AI grading service is unavailable. You can still grade manually."),
+        (Locale::Fa, "ai_grading.provider_unavailable") => Some("سرویس تصحیح هوشمند در دسترس نیست. می‌توانید دستی نمره بدهید."),
         _ => None,
     }
 }

@@ -1,6 +1,6 @@
 //! Explicit teacher-authored rubric and review of immutable AI suggestions.
 //! Never uses the model output as an official grade without a Teacher decision.
-use crate::i18n::use_locale;
+use crate::i18n::{format_product_datetime_text, use_locale};
 use api::ai_grading_contract::{validate_authoritative_rubric, ExpectedCriterion};
 use api::server_functions::ai_grading_decision_functions::{
     review_teacher_ai_grading_suggestion, AiGradingDecision,
@@ -9,7 +9,7 @@ use api::server_functions::ai_grading_rubric_functions::{
     approve_teacher_grading_rubric, get_teacher_grading_rubric, revoke_teacher_grading_rubric,
 };
 use api::server_functions::ai_grading_suggestion_functions::{
-    generate_teacher_grading_suggestion, get_current_teacher_grading_suggestion,
+    generate_teacher_grading_suggestion_for_review, get_current_teacher_grading_suggestion,
 };
 use dioxus::prelude::*;
 use uuid::Uuid;
@@ -71,6 +71,7 @@ fn format_model_confidence(value: f64) -> String {
 #[component]
 pub(super) fn AiGradingPanel(
     submission_id: Uuid,
+    expected_revision: Uuid,
     custom_assignment_id: Uuid,
     grade_scale: i16,
     on_graded: EventHandler,
@@ -91,17 +92,37 @@ pub(super) fn AiGradingPanel(
         .sum();
     let mut confirm_publish = use_signal(|| None::<Uuid>);
     let mut notice = use_signal(|| None::<String>);
+    let mut refreshing = use_signal(|| true);
+    let mut last_checked = use_signal(|| None::<String>);
     // Explicitly restart the resource once after each completed mutation.
     // Combining a reactive revision increment with restart() schedules two
     // refreshes and can cancel the first in-flight evidence read.
     let mut evidence = use_resource(move || async move {
         let rubric = get_teacher_grading_rubric(custom_assignment_id).await;
         let suggestion = get_current_teacher_grading_suggestion(submission_id).await;
+        if rubric.is_ok() && suggestion.is_ok() {
+            last_checked.set(Some(chrono::Utc::now().to_rfc3339()));
+        }
+        refreshing.set(false);
         (rubric, suggestion)
     });
+    let refresh = Callback::new(move |_: ()| {
+        if !busy() && !refreshing() {
+            confirm_publish.set(None);
+            refreshing.set(true);
+            evidence.restart();
+        }
+    });
+    let poll_active = use_memo(move || {
+        !busy()
+            && !refreshing()
+            && notice().is_none()
+            && matches!(evidence.read().as_ref(), Some((Ok(Some(_)), Ok(None))))
+    });
+    use_grading_evidence_poll(poll_active, refresh);
 
     let current = evidence.read();
-    let loading = current.is_none();
+    let loading = refreshing() || current.is_none();
     let read_failed = current
         .as_ref()
         .is_some_and(|(r, s)| r.is_err() || s.is_err());
@@ -114,6 +135,14 @@ pub(super) fn AiGradingPanel(
         .and_then(|(_, s)| s.as_ref().ok())
         .and_then(|v| v.clone());
     drop(current);
+    let stale = rubric.as_ref().is_some_and(|approved| {
+        approved.custom_assignment_id != custom_assignment_id || approved.grade_scale != grade_scale
+    }) || suggestion.as_ref().is_some_and(|stored| {
+        stored.submission_id != submission_id
+            || stored.suggestion.submission_revision != expected_revision
+            || rubric.as_ref().map(|approved| approved.id) != Some(stored.rubric_approval_id)
+    });
+    let approval_id = rubric.as_ref().map(|approved| approved.id);
 
     rsx! {
         section {
@@ -124,7 +153,7 @@ pub(super) fn AiGradingPanel(
             }
             p { class: "text-sm text-gray-600 dark:text-gray-300", "{locale.t(\"ai_grading.description\")}" }
 
-            if let Some(approved) = rubric.clone().filter(|_| !read_failed) {
+            if let Some(approved) = rubric.clone().filter(|_| !read_failed && !loading && !stale) {
                 div { class: "rounded-xl border border-gray-200 dark:border-gray-700 p-3 space-y-2", "data-testid": "approved-rubric",
                     h5 { class: "font-semibold", "{locale.t(\"ai_grading.approved_rubric\")}: {approved.grade_scale}" }
                     for criterion in approved.criteria.iter() {
@@ -134,9 +163,9 @@ pub(super) fn AiGradingPanel(
                     }
                     button {
                         class: "et-ui-button et-ui-button--md et-ui-button--secondary min-h-[44px]",
-                        disabled: busy(),
+                        disabled: busy() || refreshing(),
                         onclick: move |_| {
-                            if busy() { return; }
+                            if busy() || refreshing() { return; }
                             busy.set(true);
                             notice.set(None);
                             confirm_publish.set(None);
@@ -154,6 +183,7 @@ pub(super) fn AiGradingPanel(
                                 } else {
                                     notice.set(Some(locale.t("ai_grading.failed")));
                                 }
+                                refreshing.set(true);
                                 evidence.restart();
                                 busy.set(false);
                             });
@@ -167,14 +197,19 @@ pub(super) fn AiGradingPanel(
                 class: "et-ui-button et-ui-button--md et-ui-button--secondary min-h-[44px]",
                 "data-testid": "refresh-ai-grading",
                 disabled: busy() || loading,
-                onclick: move |_| {
-                    confirm_publish.set(None);
-                    evidence.restart();
-                },
+                onclick: move |_| refresh.call(()),
                 "{locale.t(\"common.refresh\")}"
+            }
+            if let Some(checked_at) = last_checked() {
+                p { class: "text-sm", "data-testid": "grading-last-checked",
+                    "{locale.t(\"ai_grading.last_checked\")}: "
+                    bdi { {format_product_datetime_text(&checked_at, locale.current())} }
+                }
             }
             if loading {
                 p { class: "text-sm text-gray-500", "{locale.t(\"common.loading\")}" }
+            } else if stale {
+                p { role: "alert", class: "text-sm text-red-700 dark:text-red-300", "{locale.t(\"ai_grading.stale\")}" }
             } else if read_failed {
                 p { class: "text-sm text-red-600", "{locale.t(\"ai_grading.load_failed\")}" }
             } else if rubric.is_none() {
@@ -188,7 +223,7 @@ pub(super) fn AiGradingPanel(
                                 id: "rubric-name-{row.key}",
                                 class: "w-full min-h-[44px] rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-950 px-3",
                                 "data-testid": "rubric-name",
-                                disabled: busy(),
+                                disabled: busy() || refreshing(),
                                 value: "{row.label}",
                                 oninput: move |e| {
                                     rows.with_mut(|items| {
@@ -205,7 +240,7 @@ pub(super) fn AiGradingPanel(
                                 class: "w-full min-h-[44px] rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-950 px-3",
                                 "data-testid": "rubric-points",
                                 inputmode: "decimal",
-                                disabled: busy(),
+                                disabled: busy() || refreshing(),
                                 value: "{row.points}",
                                 oninput: move |e| {
                                     rows.with_mut(|items| {
@@ -242,9 +277,9 @@ pub(super) fn AiGradingPanel(
                 }
                 button {
                     class: "rounded-xl px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold disabled:opacity-50",
-                    disabled: busy(),
+                    disabled: busy() || refreshing(),
                     onclick: move |_| {
-                        if busy() {
+                        if busy() || refreshing() {
                             return;
                         }
                         if let Some(criteria) = parse_teacher_criteria(&rows(), grade_scale) {
@@ -257,6 +292,7 @@ pub(super) fn AiGradingPanel(
                                 busy.set(false);
                                 match result {
                                     Ok(_) => {
+                                        refreshing.set(true);
                                         evidence.restart();
                                     }
                                     Err(_) => notice.set(Some(locale.t("ai_grading.failed"))),
@@ -299,16 +335,16 @@ pub(super) fn AiGradingPanel(
                             div { class: "flex flex-wrap gap-2",
                                 button {
                                     class: "et-ui-button et-ui-button--md et-ui-button--secondary min-h-[44px]",
-                                    disabled: busy(),
+                                    disabled: busy() || refreshing(),
                                     onclick: move |_| confirm_publish.set(None),
                                     "{locale.t(\"common.cancel\")}"
                                 }
                                 button {
                                     class: "et-ui-button et-ui-button--md et-ui-button--primary min-h-[44px]",
                                     "data-testid": "confirm-ai-publish",
-                                    disabled: busy(),
+                                    disabled: busy() || refreshing(),
                                     onclick: move |_| {
-                                        if busy() || confirm_publish() != Some(stored.id) { return; }
+                                        if busy() || refreshing() || confirm_publish() != Some(stored.id) { return; }
                                         busy.set(true);
                                         confirm_publish.set(None);
                                         notice.set(None);
@@ -320,6 +356,7 @@ pub(super) fn AiGradingPanel(
                                                 graded.call(());
                                             } else {
                                                 notice.set(Some(locale.t("ai_grading.failed")));
+                                                refreshing.set(true);
                                                 evidence.restart();
                                                 busy.set(false);
                                             }
@@ -333,16 +370,17 @@ pub(super) fn AiGradingPanel(
                     div { class: "flex gap-2 flex-wrap",
                         button {
                             class: "rounded-xl px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold disabled:opacity-50",
-                            disabled: busy(),
+                            disabled: busy() || refreshing(),
                             onclick: move |_| {
-                                if !busy() { confirm_publish.set(Some(stored.id)); }
+                                if !busy() && !refreshing() { confirm_publish.set(Some(stored.id)); }
                             },
                             "{locale.t(\"ai_grading.accept\")}"
                         }
                         button {
                             class: "rounded-xl px-4 py-2.5 border border-red-300 dark:border-red-800 text-red-700 dark:text-red-300 text-sm font-semibold hover:bg-red-50 dark:hover:bg-red-950 disabled:opacity-50",
-                            disabled: busy(),
+                            disabled: busy() || refreshing(),
                             onclick: move |_| {
+                                if busy() || refreshing() { return; }
                                 busy.set(true);
                                 notice.set(None);
                                 let id = stored.id;
@@ -354,6 +392,7 @@ pub(super) fn AiGradingPanel(
                                     } else {
                                         notice.set(Some(locale.t("ai_grading.failed")));
                                     }
+                                    refreshing.set(true);
                                     evidence.restart();
                                 });
                             },
@@ -368,12 +407,17 @@ pub(super) fn AiGradingPanel(
                 }
                 button {
                     class: "rounded-xl px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold disabled:opacity-50",
-                    disabled: busy(),
+                    disabled: busy() || refreshing(),
                     onclick: move |_| {
+                        if busy() || refreshing() { return; }
                         busy.set(true);
                         notice.set(None);
                         spawn(async move {
-                            let result = generate_teacher_grading_suggestion(submission_id).await;
+                            let Some(approval_id) = approval_id else {
+                                busy.set(false);
+                                return;
+                            };
+                            let result = generate_teacher_grading_suggestion_for_review(submission_id, expected_revision, approval_id).await;
                             busy.set(false);
                             if let Err(error) = result {
                                 let detail = error.to_string();
@@ -381,15 +425,18 @@ pub(super) fn AiGradingPanel(
                                     "ai_grading.school_disabled"
                                 } else if detail.contains("grading.pdf_budget_exhausted") {
                                     "ai_grading.budget_exhausted"
-                                } else if detail.contains("grading.text_required") {
+                                } else if detail.contains("grading.text_required") || detail.contains("grading.not_found") {
                                     "ai_grading.unsupported_input"
                                 } else if detail.contains("grading.stale_submission") || detail.contains("grading.rubric_conflict") || detail.contains("grading.rubric_revoked") {
                                     "ai_grading.stale"
+                                } else if detail.contains("grading.unavailable") {
+                                    "ai_grading.provider_unavailable"
                                 } else {
                                     "ai_grading.failed"
                                 };
                                 notice.set(Some(locale.t(key)));
                             }
+                            refreshing.set(true);
                             evidence.restart();
                         });
                     },
@@ -406,6 +453,44 @@ pub(super) fn AiGradingPanel(
             }
         }
     }
+}
+
+/// Read-only bounded polling. No provider call or mutation is ever scheduled
+/// from a timer. Stop when a candidate, error or decision is observed.
+fn use_grading_evidence_poll(active: Memo<bool>, refresh: Callback<()>) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use gloo_timers::callback::Timeout;
+        use std::{
+            cell::{Cell, RefCell},
+            rc::Rc,
+        };
+        let timer = use_hook(|| Rc::new(RefCell::new(None::<Timeout>)));
+        let remaining = use_hook(|| Rc::new(Cell::new(12_u8)));
+        let effect_timer = timer.clone();
+        use_effect(move || {
+            effect_timer.borrow_mut().take();
+            if active() && remaining.get() > 0 {
+                let remaining = remaining.clone();
+                let next = Timeout::new(5_000, move || {
+                    if active()
+                        && web_sys::window()
+                            .and_then(|window| window.document())
+                            .is_some_and(|document| !document.hidden())
+                    {
+                        remaining.set(remaining.get() - 1);
+                        refresh.call(());
+                    }
+                });
+                *effect_timer.borrow_mut() = Some(next);
+            }
+        });
+        use_drop(move || {
+            timer.borrow_mut().take();
+        });
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = (active, refresh);
 }
 
 #[cfg(test)]

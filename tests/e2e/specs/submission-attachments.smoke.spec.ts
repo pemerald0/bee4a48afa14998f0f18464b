@@ -77,7 +77,17 @@ for(const scenario of cases) {
     const text=dialog.getByLabel(fa?'ارسال من':'My submission',{exact:true});await expect(text).toBeEnabled();
     if(scenario.text)await text.fill(scenario.text);
     const picker=dialog.getByLabel(fa?'انتخاب فایل‌ها':'Choose files',{exact:true});
-    await expect(picker).toBeEnabled();await picker.setInputFiles([...scenario.files]);
+    await expect(picker).toBeEnabled();
+    if(scenario.id===4) {
+      await picker.setInputFiles({name:'empty.pdf',mimeType:'application/pdf',buffer:Buffer.alloc(0)});
+      await expect(dialog.locator('#submission-files-error')).toBeVisible();
+      await expect(dialog.getByTestId('submission-local-file')).toHaveCount(0);
+      await picker.setInputFiles({name:'wrong.txt',mimeType:'text/plain',buffer:Buffer.from('not a supported file')});
+      await expect(dialog.getByTestId('submission-local-file')).toHaveCount(0);
+      await picker.setInputFiles({name:'oversized.pdf',mimeType:'application/pdf',buffer:Buffer.alloc(10*1024*1024+1)});
+      await expect(dialog.getByTestId('submission-local-file')).toHaveCount(0);
+    }
+    await picker.setInputFiles([...scenario.files]);
     const submit=dialog.getByRole('button',{name:fa?'ارسال تکلیف':'Send assignment',exact:true});
     const upload=dialog.getByRole('button',{name:fa?/^بارگذاری فایل‌های انتخاب‌شده \(\d+\)$/:/^Upload selected files \(\d+\)$/});
     await expect(upload).toBeEnabled();
@@ -135,9 +145,32 @@ for(const scenario of cases) {
     const axe=await new AxeBuilder({page}).include('[role="dialog"]').withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();
     expect(axe.violations.filter(v=>v.impact==='serious'||v.impact==='critical')).toEqual([]);
     // Both locales expose the same file count and original bytes after finalize.
+    let firstReceipt:any;
+    if(scenario.id===4) {
+      allowHttpResponse('/api/submissions/finalize',503);
+      await page.route('**/api/submissions/finalize',async route=>{
+        const accepted=await route.fetch();
+        expect(accepted.ok()).toBeTruthy();
+        firstReceipt=await accepted.json();
+        await route.fulfill({status:503,body:'controlled lost finalize response'});
+      });
+      try {
+        await submit.click();
+        await expect(dialog.getByTestId('submission-receipt')).toHaveCount(0);
+        await expect(dialog.getByRole('button',{name:'تلاش دوباره برای همان ارسال',exact:true})).toBeEnabled();
+        await expect(text).toHaveValue(scenario.text);
+        await expect(text).toHaveAttribute('readonly','');
+      } finally {await page.unroute('**/api/submissions/finalize');}
+    }
     const finalResponse=page.waitForResponse(r=>r.url().includes('/api/submissions/finalize'));
-    await submit.click();const accepted=await finalResponse;expect(accepted.ok()).toBeTruthy();
+    if(scenario.id===4) {
+      await dialog.getByRole('button',{name:'تلاش دوباره برای همان ارسال',exact:true}).click();
+    } else {
+      await submit.click();
+    }
+    const accepted=await finalResponse;expect(accepted.ok()).toBeTruthy();
     const receipt=await accepted.json();
+    if(scenario.id===4) expect(receipt).toEqual(firstReceipt);
     const visibleReceipt=dialog.getByTestId('submission-receipt');
     await expect(visibleReceipt).toBeVisible();
     await expect(visibleReceipt).toContainText(fa?'ارسال شد!':'Sent!');

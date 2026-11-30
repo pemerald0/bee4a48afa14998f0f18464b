@@ -771,6 +771,7 @@ body {
 
 /* Student submission composer: scoped to this dialog; preserve shared layer behavior. */
 .et-ui-dialog:has(.et-submission-composer) { inline-size: min(44rem, 100%); }
+.et-ui-dialog:has(.et-submission-composer) .et-ui-dialog__body { scroll-padding-block-end: 12rem; }
 .et-submission-composer__footer { position: sticky; inset-block-end: 0; padding-block: var(--et-space-3); background: var(--et-color-surface); border-block-start: 1px solid var(--et-color-border); }
 @media (max-width: 640px) {
   .et-ui-dialog:has(.et-submission-composer) { inline-size: 100%; max-block-size: 96dvh; }

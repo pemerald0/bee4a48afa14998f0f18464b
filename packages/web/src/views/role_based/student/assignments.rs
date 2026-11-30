@@ -545,7 +545,7 @@ fn AssignmentWorkModal(
             return;
         }
         #[cfg(target_arch = "wasm32")]
-        if !content().is_empty() || unuploaded() || !attachments().is_empty() {
+        if !content().is_empty() || unuploaded() || !attachments().is_empty() || unconfirmed() {
             let accepted = web_sys::window()
                 .and_then(|w| {
                     w.confirm_with_message(&locale.t("submission.files.discard"))
@@ -625,7 +625,12 @@ fn AssignmentWorkModal(
                     }
                     div { class: "et-submission-composer__footer space-y-2",
                         h3 { class: "font-semibold", "3. {locale.t(\"student.assignments.composer_review\")}" }
-                        p { class: "text-sm", "{locale.t(\"submission.files.verified_count\")}: {attachments().iter().filter(|file| file.status != api::server_functions::submission_attachment_functions::AttachmentStatus::Pending).count()}" }
+                        if files_loaded() {
+                            p { class: "text-sm", "{locale.t(\"submission.files.verified_count\")}: {attachments().iter().filter(|file| file.status != api::server_functions::submission_attachment_functions::AttachmentStatus::Pending).count()}" }
+                        }
+                        if let Some(Ok(state)) = existing.read().as_ref() {
+                            p { class: "text-sm", "{locale.t(\"student.assignments.attempts_remaining\")}: {state.remaining_attempts}" }
+                        }
                         if let Some(reason) = disabled_reason {
                             p { role: "status", id: "submission-send-reason", class: "text-sm", "{locale.t(reason)}" }
                         }

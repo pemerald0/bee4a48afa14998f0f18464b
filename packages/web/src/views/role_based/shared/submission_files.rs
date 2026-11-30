@@ -12,6 +12,21 @@ struct LocalFile {
     reserved_id: Option<Uuid>,
 }
 
+#[cfg(target_arch = "wasm32")]
+impl LocalFile {
+    fn intent(&self, assignment_id: Uuid) -> AttachmentIntent {
+        use sha2::{Digest, Sha256};
+        AttachmentIntent {
+            assignment_id,
+            request_id: self.request_id,
+            filename: self.filename.clone(),
+            media_type: self.media_type.clone(),
+            byte_size: self.bytes.len() as i64,
+            sha256: format!("{:x}", Sha256::digest(&self.bytes)),
+        }
+    }
+}
+
 #[component]
 pub fn SubmissionFiles(
     assignment_id: Uuid,
@@ -50,6 +65,9 @@ pub fn SubmissionFiles(
             if !verified.is_empty() {
                 pending.with_mut(|items| items.retain(|item| !verified.contains(&item.request_id)));
                 failed_uploads.with_mut(|ids| ids.retain(|id| !verified.contains(id)));
+                if failed_uploads.peek().is_empty() {
+                    error.set(false);
+                }
             }
             // Accepted originals are read-only and never silently carried into a new draft.
             attachments.set(
@@ -88,7 +106,10 @@ pub fn SubmissionFiles(
         }
         let selected: Vec<_> = pending()
             .into_iter()
-            .filter(|file| requested.is_none_or(|id| id == file.request_id))
+            .filter(|file| match requested {
+                Some(id) => id == file.request_id,
+                None => !failed_uploads().contains(&file.request_id),
+            })
             .collect();
         if selected.is_empty() {
             return;
@@ -99,15 +120,7 @@ pub fn SubmissionFiles(
             #[cfg(target_arch = "wasm32")]
             {
                 for file in selected {
-                    use sha2::{Digest, Sha256};
-                    let intent = AttachmentIntent {
-                        assignment_id,
-                        request_id: file.request_id,
-                        filename: file.filename.clone(),
-                        media_type: file.media_type.clone(),
-                        byte_size: file.bytes.len() as i64,
-                        sha256: format!("{:x}", Sha256::digest(&file.bytes)),
-                    };
+                    let intent = file.intent(assignment_id);
                     active_upload.set(Some((file.request_id, false)));
                     let request_id = file.request_id;
                     let reserved = match reserve_submission_attachment(intent).await {
@@ -221,7 +234,10 @@ pub fn SubmissionFiles(
                         DownloadOriginal { file:file.clone() }
                     }
                     if editable && file.status!=AttachmentStatus::Submitted {
-                        button { class:"et-ui-button et-ui-button--md et-ui-button--secondary",disabled:busy(),
+                        if file.status == AttachmentStatus::Pending {
+                            p { class:"text-sm", "{locale.t(\"submission.files.incomplete_saved\")}" }
+                        }
+                        button { class:"et-ui-button et-ui-button--lg et-ui-button--secondary",disabled:busy() || !loaded(),
                             onclick:move |_|{busy.set(true);spawn(async move{if remove_submission_attachment(file.id).await.is_err(){error.set(true);}loaded.set(false);epoch.set(epoch()+1);busy.set(false);});},
                             "{locale.t(\"submission.files.remove\")}"
                         }
@@ -248,9 +264,21 @@ pub fn SubmissionFiles(
                     }
                     button {class:"et-ui-button et-ui-button--lg et-ui-button--secondary",disabled:busy() || !loaded(),
                         onclick:move |_|{
-                            let file=file.clone();busy.set(true);
+                            let file=file.clone();let uncertain=failed_uploads().contains(&file.request_id);busy.set(true);
                             spawn(async move{
-                                let removed=match file.reserved_id{Some(id)=>remove_submission_attachment(id).await.is_ok(),None=>true};
+                                // If the reservation response was lost, resolve the original
+                                // idempotent intent before removing it. Never guess by filename.
+                                let id = match file.reserved_id {
+                                    Some(id) => Ok(Some(id)),
+                                    None if uncertain => {
+                                        #[cfg(target_arch="wasm32")]
+                                        { reserve_submission_attachment(file.intent(assignment_id)).await.map(|value| Some(value.id)).map_err(|_| ()) }
+                                        #[cfg(not(target_arch="wasm32"))]
+                                        { Err(()) }
+                                    }
+                                    None => Ok(None),
+                                };
+                                let removed=match id{Ok(Some(id))=>remove_submission_attachment(id).await.is_ok(),Ok(None)=>true,Err(())=>false};
                                 if removed{pending.with_mut(|files|files.retain(|p|p.request_id!=file.request_id));failed_uploads.with_mut(|ids|ids.retain(|id|*id!=file.request_id));loaded.set(false);epoch.set(epoch()+1);}else{error.set(true);}
                                 busy.set(false);
                             });
@@ -291,13 +319,17 @@ pub fn SubmissionFiles(
                 }
                 label { r#for:"submission-files-picker",class:"et-ui-button et-ui-button--lg et-ui-button--secondary min-h-[44px] cursor-pointer peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-disabled:cursor-not-allowed peer-disabled:opacity-50", "{locale.t(\"submission.files.choose\")}" }
                 }
-                p {role:"status",class:"text-sm","data-testid":"submission-files-count",
-                    "{locale.t(\"submission.files.verified_count\")}: {attachments().iter().filter(|file| file.status != AttachmentStatus::Pending).count()}"
+                if loaded() {
+                    p {role:"status",class:"text-sm","data-testid":"submission-files-count",
+                        "{locale.t(\"submission.files.verified_count\")}: {attachments().iter().filter(|file| file.status != AttachmentStatus::Pending).count()}"
+                    }
+                }
+                if pending().iter().any(|file| !failed_uploads().contains(&file.request_id)) {
+                    button {class:"et-ui-button et-ui-button--lg et-ui-button--secondary",disabled:busy() || !loaded(),onclick:move |_| upload.call(None),
+                        "{locale.t(\"submission.files.upload_selected\")} ({pending().iter().filter(|file| !failed_uploads().contains(&file.request_id)).count()})"
+                    }
                 }
                 if !pending().is_empty() {
-                    button {class:"et-ui-button et-ui-button--lg et-ui-button--secondary",disabled:busy() || !loaded(),onclick:move |_| upload.call(None),
-                        "{locale.t(\"submission.files.upload_selected\")} ({pending().len()})"
-                    }
                     p {role:"status", "{locale.t(\"submission.files.upload_before_submit\")}"}
                 }
             }

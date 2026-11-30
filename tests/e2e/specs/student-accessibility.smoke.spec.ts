@@ -129,6 +129,13 @@ for (const scenario of [
       expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBeTruthy();
       for (const dark of [false, true]) {
         await page.evaluate(value => document.documentElement.classList.toggle('dark', value), dark);
+        // A theme change can repaint the dialog and descendants on different frames.
+        // Require the real rendered foreground and background to reach the paired tokens.
+        await expect.poll(() => dialog.locator('.et-submission-composer').evaluate((element, isDark) => {
+          const style = getComputedStyle(element);
+          return style.color === (isDark ? 'rgb(243, 245, 255)' : 'rgb(27, 32, 65)')
+            && style.backgroundColor === (isDark ? 'rgb(27, 32, 57)' : 'rgb(255, 255, 255)');
+        }, dark)).toBeTruthy();
         await expectNoSeriousAxeViolations(page, '[role="dialog"]');
         if (width === 320 || width === 1280) {
           await info.attach(`student-composer-${scenario.locale}-${width}-${dark ? 'dark' : 'light'}`, {

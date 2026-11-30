@@ -450,6 +450,7 @@ fn AssignmentWorkModal(
     let mut initialized = use_signal(|| false);
     let mut receipt = use_signal(|| None::<SubmissionResponse>);
     let mut unconfirmed = use_signal(|| false);
+    let mut finalizing = use_signal(|| false);
     let id_for_context = assignment_id.clone();
     let assignment_context = use_resource(move || {
         let id = id_for_context.clone();
@@ -516,6 +517,7 @@ fn AssignmentWorkModal(
             return;
         }
         busy.set(true);
+        finalizing.set(true);
         error.set(None);
         let id = id_for_submit.clone();
         let save_failed_error = save_failed_error.clone();
@@ -544,6 +546,7 @@ fn AssignmentWorkModal(
                 Ok(accepted) => {
                     receipt.set(Some(accepted));
                     unconfirmed.set(false);
+                    finalizing.set(false);
                     busy.set(false);
                 }
                 Err(failure) => {
@@ -564,6 +567,7 @@ fn AssignmentWorkModal(
                         save_failed_error
                     };
                     error.set(Some(message));
+                    finalizing.set(false);
                     busy.set(false);
                 }
             }
@@ -690,7 +694,7 @@ fn AssignmentWorkModal(
                             disabled: disabled_reason.is_some(),
                             "aria-describedby": if disabled_reason.is_some() { "submission-send-reason" } else { "" },
                             onclick: submit,
-                            if busy() {
+                            if finalizing() {
                                 "{locale.t(\"student.assignments.submitting\")}"
                             } else if unconfirmed() {
                                 "{locale.t(\"student.assignments.composer_retry\")}"

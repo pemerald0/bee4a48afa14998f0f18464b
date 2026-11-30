@@ -93,6 +93,8 @@ pub struct AdminGatewayFailureDto {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AdminPersonalizationJobDto {
     pub job_id: String,
+    #[serde(default)]
+    pub is_current: bool,
     pub execution_generation: i32,
     pub supersedes_job_id: Option<String>,
     pub school_id: String,
@@ -141,6 +143,8 @@ pub struct AdminPersonalizationScopeSummaryDto {
     pub failed: i64,
     pub cancelled: i64,
     pub total: i64,
+    #[serde(default)]
+    pub historical: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -177,6 +181,35 @@ pub struct RetryAdminPersonalizationScopeRequest {
     pub school_id: Option<String>,
     pub teacher_user_id: Option<String>,
     pub assignment_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AdminPersonalizationRecoveryPreviewRequest {
+    pub job_id: Option<String>,
+    pub scope: RetryAdminPersonalizationScopeRequest,
+    pub regenerate: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AdminPersonalizationRecoveryPreviewGroupDto {
+    pub count: i64,
+    pub original_profile: String,
+    pub original_model: String,
+    pub original_scope: String,
+    pub original_version: i32,
+    pub original_delivery: String,
+    pub current_profile: String,
+    pub current_model: Option<String>,
+    pub current_scope: String,
+    pub current_version: i32,
+    pub current_delivery: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AdminPersonalizationRecoveryPreviewDto {
+    pub count: i64,
+    pub gateway_ready: bool,
+    pub groups: Vec<AdminPersonalizationRecoveryPreviewGroupDto>,
 }
 
 #[cfg(feature = "server")]
@@ -266,34 +299,12 @@ async fn validate_regeneration_gateway(
     if job_id.is_none() && school_id.is_none() {
         return Err(ServerFnError::new("Explicit job or school scope required"));
     }
+    // The preview projection uses the same authorized catalog boundary as
+    // regeneration. Direct RLS joins can silently hide every eligible job.
     let current_profiles = sqlx::query_scalar::<_, String>(
         r#"
-        SELECT DISTINCT effective.llm_profile_id
-        FROM public.assignment_personalization_jobs AS job
-        JOIN public.assignments AS assignment ON assignment.id = job.assignment_id
-        JOIN public.custom_assignments AS custom_assignment
-          ON custom_assignment.assignment_id = job.assignment_id
-         AND custom_assignment.student_id = job.student_id
-        CROSS JOIN LATERAL public.resolve_assignment_personalization_policy_v2(
-          job.school_id, job.requested_by
-        ) AS effective
-        WHERE job.status IN ('failed', 'cancelled')
-          AND assignment.status = 'Published'::assignment_status
-          AND custom_assignment.prompt_ctx IS NULL
-          AND effective.enabled AND NOT effective.paused
-          AND ( $1::uuid IS NULL OR job.id = $1 )
-          AND ( $2::uuid IS NULL OR job.school_id = $2 )
-          AND ( $3::uuid IS NULL OR job.requested_by = $3 )
-          AND ( $4::uuid IS NULL OR job.assignment_id = $4 )
-          AND NOT EXISTS (
-            SELECT 1 FROM public.assignment_personalization_jobs newer
-            WHERE newer.assignment_id = job.assignment_id
-              AND newer.student_id = job.student_id
-              AND newer.profile_name = job.profile_name
-              AND newer.profile_version = job.profile_version
-              AND newer.execution_generation > job.execution_generation
-          )
-        LIMIT 100
+        SELECT DISTINCT current_profile
+        FROM public.preview_assignment_personalization_recovery_admin($1, $2, $3, $4, TRUE)
         "#,
     )
     .bind(job_id)
@@ -387,6 +398,7 @@ fn teacher_dto(policy: TeacherPersonalizationPolicy) -> AdminTeacherPersonalizat
 fn job_dto(job: AdminPersonalizationJobRecord) -> AdminPersonalizationJobDto {
     AdminPersonalizationJobDto {
         job_id: job.job_id.to_string(),
+        is_current: job.is_current,
         execution_generation: job.execution_generation,
         supersedes_job_id: job.supersedes_job_id.map(|id| id.to_string()),
         school_id: job.school_id.to_string(),
@@ -456,6 +468,7 @@ fn summary_dto(summary: AdminPersonalizationScopeSummary) -> AdminPersonalizatio
         failed: summary.failed,
         cancelled: summary.cancelled,
         total: summary.total,
+        historical: summary.historical,
     }
 }
 
@@ -627,6 +640,81 @@ pub async fn set_admin_teacher_personalization_policy(
                 tracing::error!(error_code = "personalization_teacher_policy_update_failed", %error);
                 ServerFnError::new("Unable to update teacher personalization policy")
             })
+    }
+
+    #[cfg(not(feature = "server"))]
+    Err(ServerFnError::new("Server only"))
+}
+
+/// Same-origin authorized read; no provider request or job mutation occurs.
+#[server(endpoint = "admin/personalization/recovery-preview")]
+pub async fn get_admin_personalization_recovery_preview(
+    request: AdminPersonalizationRecoveryPreviewRequest,
+) -> Result<AdminPersonalizationRecoveryPreviewDto, ServerFnError> {
+    #[cfg(feature = "server")]
+    {
+        let (actor_id, pool) = platform_admin_context().await?;
+        let parse_optional = |value: Option<String>, label: &'static str| {
+            value
+                .map(|value| {
+                    Uuid::parse_str(&value)
+                        .map_err(|_| ServerFnError::new(format!("Invalid {label} ID")))
+                })
+                .transpose()
+        };
+        let job_id = parse_optional(request.job_id, "job")?;
+        let school_id = parse_optional(request.scope.school_id, "school")?;
+        let teacher_user_id = parse_optional(request.scope.teacher_user_id, "teacher")?;
+        let assignment_id = parse_optional(request.scope.assignment_id, "assignment")?;
+        let groups = AssignmentPersonalizationJobRepository::new(pool)
+            .preview_recovery_for_platform_admin(
+                actor_id,
+                job_id,
+                school_id,
+                teacher_user_id,
+                assignment_id,
+                request.regenerate,
+            )
+            .await
+            .map_err(|error| {
+                tracing::error!(error_code = "personalization_recovery_preview_failed", %error);
+                ServerFnError::new("Unable to inspect recovery eligibility")
+            })?;
+        let count = groups.iter().map(|group| group.count).sum();
+        let gateway_ready = if request.regenerate && count > 0 {
+            let profiles: Vec<_> = groups
+                .iter()
+                .map(|group| group.current_profile.clone())
+                .collect();
+            regeneration_capability_supports_profiles(
+                &load_personalization_capability().await,
+                &profiles,
+            )
+        } else {
+            true
+        };
+        Ok(AdminPersonalizationRecoveryPreviewDto {
+            count,
+            gateway_ready,
+            groups: groups
+                .into_iter()
+                .map(|group| AdminPersonalizationRecoveryPreviewGroupDto {
+                    count: group.count,
+                    original_profile: group.original_profile,
+                    original_model: group.original_model,
+                    original_scope: group.original_scope,
+                    original_version: group.original_version,
+                    original_delivery: group.original_delivery,
+                    current_model: resolve_llm_profile(&group.current_profile)
+                        .ok()
+                        .map(|profile| profile.model.to_string()),
+                    current_profile: group.current_profile,
+                    current_scope: group.current_scope,
+                    current_version: group.current_version,
+                    current_delivery: group.current_delivery,
+                })
+                .collect(),
+        })
     }
 
     #[cfg(not(feature = "server"))]

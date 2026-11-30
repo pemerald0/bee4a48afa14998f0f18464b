@@ -266,9 +266,35 @@ test('admin retry and offline worker completion clear teacher current failure @s
       await route.fulfill({response});
     }, {times:1});
     const retryResponse = page.waitForResponse(response => new URL(response.url()).pathname === retryPath);
-    await card.getByRole('button', {name:'Retry', exact:true}).click();
+    const recovery = page.getByTestId('admin-recovery-panel');
+    await recovery.getByTestId('admin-recovery-context').selectOption('job');
+    await recovery.getByTestId('admin-recovery-job').selectOption(job);
+    await recovery.getByRole('button', {name:'Retry original settings', exact:true}).click();
+    await recovery.getByRole('alertdialog').getByRole('button', {
+      name:'Confirm retry with original settings', exact:true,
+    }).click();
     expect((await retryResponse).ok()).toBeTruthy();
     expect(fixtureSql(`SELECT status FROM assignment_personalization_jobs WHERE id='${job}'`)).toBe('queued');
+    await expect(card).toContainText('Status: Queued');
+    await expect(recovery.getByTestId('admin-recovery-actions')).toHaveCount(0);
+    const adminChecked = page.getByTestId('admin-overview-last-checked').locator('bdi');
+    const checkedBefore = await adminChecked.getAttribute('data-checked-at');
+    expect(checkedBefore).not.toBeNull();
+    // Observe a real persisted worker milestone with the admin page mounted.
+    // The fixture is isolated and unavailable to the actual provider worker.
+    const syntheticLease = randomUUID();
+    fixtureSql(`UPDATE assignment_personalization_jobs
+      SET status='running', processing_stage='retrieving_context', attempt_count=1,
+          started_at=NOW(), heartbeat_at=NOW(), lease_owner='${syntheticLease}'
+      WHERE id='${job}'`);
+    await expect(card).toContainText('Status: Running', {timeout:15_000});
+    await expect.poll(async () => await adminChecked.getAttribute('data-checked-at'))
+      .not.toBe(checkedBefore);
+    fixtureSql(`UPDATE assignment_personalization_jobs
+      SET status='queued', processing_stage='queued', attempt_count=0,
+          started_at=NULL, heartbeat_at=NULL, lease_owner=NULL
+      WHERE id='${job}'`);
+    await expect(card).toContainText('Status: Queued', {timeout:15_000});
 
     await establishSession(page, 'en', teacherB);
     await page.goto('/dashboard/assignments');

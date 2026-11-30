@@ -136,6 +136,22 @@ pub struct AdminPersonalizationScopeSummary {
     pub failed: i64,
     pub cancelled: i64,
     pub total: i64,
+    pub historical: i64,
+}
+
+/// Read-only, bounded recovery preview; no prompts, credentials or student data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminPersonalizationRecoveryGroup {
+    pub count: i64,
+    pub original_profile: String,
+    pub original_model: String,
+    pub original_scope: String,
+    pub original_version: i32,
+    pub original_delivery: String,
+    pub current_profile: String,
+    pub current_scope: String,
+    pub current_version: i32,
+    pub current_delivery: String,
 }
 
 /// Fixed projection: never serialize the lease or arbitrary database metadata.
@@ -161,6 +177,7 @@ pub struct AdminGatewayFailureRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdminPersonalizationJobRecord {
     pub job_id: Uuid,
+    pub is_current: bool,
     pub execution_generation: i32,
     pub supersedes_job_id: Option<Uuid>,
     pub school_id: Uuid,
@@ -232,17 +249,32 @@ impl AssignmentPersonalizationJobRepository {
         self.require_platform_admin(actor_id).await?;
         let rows = sqlx::query(
             r#"
+            WITH classified_jobs AS (
+                SELECT job.school_id, job.requested_by, job.assignment_id, job.status,
+                       NOT EXISTS (
+                           SELECT 1 FROM assignment_personalization_jobs newer
+                           WHERE newer.school_id = job.school_id
+                             AND newer.requested_by = job.requested_by
+                             AND newer.assignment_id = job.assignment_id
+                             AND newer.student_id = job.student_id
+                             AND newer.profile_name = job.profile_name
+                             AND newer.profile_version = job.profile_version
+                             AND newer.execution_generation > job.execution_generation
+                       ) AS is_current
+                FROM assignment_personalization_jobs job
+            )
             SELECT
                 school_id,
                 requested_by AS teacher_user_id,
                 assignment_id,
-                COUNT(*) FILTER (WHERE status = 'queued') AS queued,
-                COUNT(*) FILTER (WHERE status = 'running') AS running,
-                COUNT(*) FILTER (WHERE status = 'succeeded') AS succeeded,
-                COUNT(*) FILTER (WHERE status = 'failed') AS failed,
-                COUNT(*) FILTER (WHERE status = 'cancelled') AS cancelled,
-                COUNT(*) AS total
-            FROM assignment_personalization_jobs
+                COUNT(*) FILTER (WHERE is_current AND status = 'queued') AS queued,
+                COUNT(*) FILTER (WHERE is_current AND status = 'running') AS running,
+                COUNT(*) FILTER (WHERE is_current AND status = 'succeeded') AS succeeded,
+                COUNT(*) FILTER (WHERE is_current AND status = 'failed') AS failed,
+                COUNT(*) FILTER (WHERE is_current AND status = 'cancelled') AS cancelled,
+                COUNT(*) FILTER (WHERE is_current) AS total,
+                COUNT(*) FILTER (WHERE NOT is_current) AS historical
+            FROM classified_jobs
             GROUP BY GROUPING SETS (
                 (),
                 (school_id),
@@ -267,6 +299,63 @@ impl AssignmentPersonalizationJobRepository {
                     failed: row.try_get("failed")?,
                     cancelled: row.try_get("cancelled")?,
                     total: row.try_get("total")?,
+                    historical: row.try_get("historical")?,
+                })
+            })
+            .collect()
+    }
+
+    /// Read the same bounded, ordered candidates as the existing admin recovery
+    /// functions. The mutation still rechecks authorization, policy and locks;
+    /// this preview is a point-in-time read, never a reservation or a mutation.
+    pub async fn preview_recovery_for_platform_admin(
+        &self,
+        actor_id: Uuid,
+        job_id: Option<Uuid>,
+        school_id: Option<Uuid>,
+        teacher_user_id: Option<Uuid>,
+        assignment_id: Option<Uuid>,
+        regenerate: bool,
+    ) -> RepositoryResult<Vec<AdminPersonalizationRecoveryGroup>> {
+        self.require_platform_admin(actor_id).await?;
+        if (regenerate && job_id.is_none() && school_id.is_none())
+            || (job_id.is_some()
+                && (school_id.is_some() || teacher_user_id.is_some() || assignment_id.is_some()))
+            || (teacher_user_id.is_some() && school_id.is_none())
+            || (assignment_id.is_some() && teacher_user_id.is_none())
+        {
+            return Err(RepositoryError::Validation(
+                "Explicit and consistent recovery scope required".to_string(),
+            ));
+        }
+
+        let rows = sqlx::query(
+            r#"
+            SELECT *
+            FROM public.preview_assignment_personalization_recovery_admin($1, $2, $3, $4, $5)
+            "#,
+        )
+        .bind(job_id)
+        .bind(school_id)
+        .bind(teacher_user_id)
+        .bind(assignment_id)
+        .bind(regenerate)
+        .fetch_all(&*self.base.pool())
+        .await?;
+
+        rows.into_iter()
+            .map(|row| {
+                Ok(AdminPersonalizationRecoveryGroup {
+                    count: row.try_get("count")?,
+                    original_profile: row.try_get("original_profile")?,
+                    original_model: row.try_get("original_model")?,
+                    original_scope: row.try_get("original_scope")?,
+                    original_version: row.try_get("original_version")?,
+                    original_delivery: row.try_get("original_delivery")?,
+                    current_profile: row.try_get("current_profile")?,
+                    current_scope: row.try_get("current_scope")?,
+                    current_version: row.try_get("current_version")?,
+                    current_delivery: row.try_get("current_delivery")?,
                 })
             })
             .collect()
@@ -371,6 +460,14 @@ impl AssignmentPersonalizationJobRepository {
         let rows = sqlx::query(
             r#"
             SELECT listed.*, queue.execution_generation, queue.supersedes_job_id,
+                   NOT EXISTS (
+                       SELECT 1 FROM public.assignment_personalization_jobs newer
+                       WHERE newer.assignment_id = queue.assignment_id
+                         AND newer.student_id = queue.student_id
+                         AND newer.profile_name = queue.profile_name
+                         AND newer.profile_version = queue.profile_version
+                         AND newer.execution_generation > queue.execution_generation
+                   ) AS is_current,
                    COALESCE(history.records, '[]'::jsonb) AS gateway_failures
             FROM public.list_assignment_personalization_jobs_for_admin($1, $2, $3) AS listed
             JOIN public.assignment_personalization_jobs AS queue
@@ -413,6 +510,7 @@ impl AssignmentPersonalizationJobRepository {
             .map(|row| {
                 Ok(AdminPersonalizationJobRecord {
                     job_id: row.try_get("job_id")?,
+                    is_current: row.try_get("is_current")?,
                     execution_generation: row.try_get("execution_generation")?,
                     supersedes_job_id: row.try_get("supersedes_job_id")?,
                     school_id: row.try_get("school_id")?,

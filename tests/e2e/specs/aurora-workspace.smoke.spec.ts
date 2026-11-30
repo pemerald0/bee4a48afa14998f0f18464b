@@ -302,23 +302,32 @@ test('admin regeneration confirmation survives an overview data refresh and clos
   await page.goto('/dashboard/personalization');
   const admin = page.locator('.et-admin-personalization');
   await expect(admin).toBeVisible();
-  const card = admin.locator('.et-admin-policy-card', { hasText: 'E2E School A' });
-  await expect(card).toBeVisible();
+  const recovery = admin.getByTestId('admin-recovery-panel');
+  await expect(recovery).toBeVisible();
+  await admin.getByTestId('admin-recovery-school').selectOption('a0000000-0000-0000-0000-0000000000a1');
+  await recovery.getByTestId('admin-recovery-context').selectOption('scope');
 
-  const regenerate = card.getByRole('button', { name: 'Retry with current AI settings', exact: true });
+  const regenerate = recovery.getByRole('button', { name: 'Regenerate with current settings', exact: true });
   await regenerate.click();
-  const confirmation = card.getByRole('alertdialog');
+  const confirmation = recovery.getByRole('alertdialog');
   await expect(confirmation).toBeVisible();
   await expect(confirmation).toBeFocused();
   await expect(confirmation).toContainText('new jobs');
 
+  await expect(confirmation.getByTestId('admin-recovery-preview')).toBeVisible();
   const refresh = admin.locator(':scope > div').first().getByRole('button', { name: 'Refresh', exact: true });
+  const refreshedPreview = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/admin/personalization/recovery-preview');
   await refresh.click();
+  expect((await refreshedPreview).ok()).toBeTruthy();
   await expect(confirmation).toBeVisible();
   await expect(confirmation).toContainText('new jobs');
+  await expect(confirmation.getByTestId('admin-recovery-preview')).toBeVisible();
 
   await confirmation.press('Escape');
   await expect(confirmation).toHaveCount(0);
+  await expect(regenerate).toBeFocused();
+  await expect(regenerate).toHaveAttribute('aria-expanded', 'false');
 });
 
 test('Aurora tablet in Persian dark mode retains navigation focus, contrast tokens and no sideways page scroll @smoke @aurora @rtl @dark @responsive', async ({ page }, testInfo: TestInfo) => {

@@ -1321,6 +1321,7 @@ async fn platform_admin_scope_summaries_and_bulk_retry_are_exact_and_bounded() {
     assert_eq!(school_summary.queued, 2);
     assert_eq!(school_summary.running, 0);
     assert_eq!(school_summary.failed, 0);
+    assert_eq!(school_summary.historical, 0);
 
     let teacher_summary = summaries
         .iter()
@@ -1360,6 +1361,39 @@ async fn platform_admin_scope_summaries_and_bulk_retry_are_exact_and_bounded() {
     .await
     .expect("mark fixture jobs failed");
 
+    let preview = run_as(
+        fixture.pool.as_ref(),
+        actor(platform_admin, "PlatformAdmin", fixture.school_id),
+        repository.preview_recovery_for_platform_admin(
+            platform_admin,
+            None,
+            Some(fixture.school_id),
+            Some(fixture.teacher_user),
+            Some(fixture.assignment_id),
+            false,
+        ),
+    )
+    .await
+    .expect("preview original settings retry");
+    assert_eq!(preview.iter().map(|group| group.count).sum::<i64>(), 2);
+    let denied = run_as(
+        fixture.pool.as_ref(),
+        actor(fixture.teacher_user, "Teacher", fixture.school_id),
+        repository.preview_recovery_for_platform_admin(
+            fixture.teacher_user,
+            None,
+            Some(fixture.school_id),
+            Some(fixture.teacher_user),
+            Some(fixture.assignment_id),
+            false,
+        ),
+    )
+    .await;
+    assert!(
+        denied.is_err(),
+        "teacher must not access admin recovery preview"
+    );
+
     let retried = run_as(
         fixture.pool.as_ref(),
         actor(platform_admin, "PlatformAdmin", fixture.school_id),
@@ -1374,6 +1408,22 @@ async fn platform_admin_scope_summaries_and_bulk_retry_are_exact_and_bounded() {
     .await
     .expect("retry bounded failed assignment scope");
     assert_eq!(retried, 2);
+
+    // A repeated scoped request cannot requeue already queued jobs.
+    let repeated = run_as(
+        fixture.pool.as_ref(),
+        actor(platform_admin, "PlatformAdmin", fixture.school_id),
+        repository.retry_failed_scope_for_platform_admin(
+            platform_admin,
+            Some(fixture.school_id),
+            Some(fixture.teacher_user),
+            Some(fixture.assignment_id),
+            100,
+        ),
+    )
+    .await
+    .expect("revalidate already queued assignment scope");
+    assert_eq!(repeated, 0);
 
     let states: Vec<(String, i32)> = sqlx::query_as(
         r#"
@@ -1445,6 +1495,21 @@ async fn admin_regeneration_snapshots_current_policy_without_mutating_old_failed
     .await
     .expect("persist new GapGPT school policy");
 
+    let preview = run_as(
+        fixture.pool.as_ref(),
+        actor(admin, "PlatformAdmin", fixture.school_id),
+        jobs.preview_recovery_for_platform_admin(admin, Some(original_id), None, None, None, true),
+    )
+    .await
+    .expect("preview regeneration from current saved policy");
+    assert_eq!(preview.len(), 1);
+    assert_eq!(preview[0].count, 1);
+    assert_eq!(
+        preview[0].original_profile,
+        original.get::<String, _>("llm_profile_id")
+    );
+    assert_eq!(preview[0].current_profile, "deepseek-v41-flash-v1");
+
     let regenerated = run_as(
         fixture.pool.as_ref(),
         actor(admin, "PlatformAdmin", fixture.school_id),
@@ -1480,6 +1545,64 @@ async fn admin_regeneration_snapshots_current_policy_without_mutating_old_failed
     assert_eq!(current_summary.queued, 2);
     assert_eq!(current_summary.failed, 0);
     assert_eq!(current_summary.latest_failed_job_id, None);
+
+    let superseded_preview = run_as(
+        fixture.pool.as_ref(),
+        actor(admin, "PlatformAdmin", fixture.school_id),
+        jobs.preview_recovery_for_platform_admin(admin, Some(original_id), None, None, None, true),
+    )
+    .await
+    .expect("superseded history is readable but not recoverable");
+    assert!(superseded_preview.is_empty());
+
+    let admin_summaries = run_as(
+        fixture.pool.as_ref(),
+        actor(admin, "PlatformAdmin", fixture.school_id),
+        jobs.summaries_for_platform_admin(admin),
+    )
+    .await
+    .expect("admin current and historical generation summaries");
+    for (teacher, assignment) in [
+        (None, None),
+        (Some(fixture.teacher_user), None),
+        (Some(fixture.teacher_user), Some(fixture.assignment_id)),
+    ] {
+        let scope = admin_summaries
+            .iter()
+            .find(|summary| {
+                summary.school_id == Some(fixture.school_id)
+                    && summary.teacher_user_id == teacher
+                    && summary.assignment_id == assignment
+            })
+            .expect("exact scope");
+        assert_eq!(
+            (scope.total, scope.queued, scope.failed, scope.historical),
+            (2, 2, 0, 1)
+        );
+    }
+
+    let listed = run_as(
+        fixture.pool.as_ref(),
+        actor(admin, "PlatformAdmin", fixture.school_id),
+        jobs.list_for_platform_admin(admin, Some(fixture.school_id), None, 200),
+    )
+    .await
+    .expect("admin can inspect both generations");
+    assert!(
+        !listed
+            .iter()
+            .find(|job| job.job_id == original_id)
+            .unwrap()
+            .is_current
+    );
+    let regenerated_id = rows[1].get::<Uuid, _>("id");
+    assert!(
+        listed
+            .iter()
+            .find(|job| job.job_id == regenerated_id)
+            .unwrap()
+            .is_current
+    );
 
     // Student delivery must select the NEW queued generation rather than
     // silently returning the superseded historical failed DeepSeek job.

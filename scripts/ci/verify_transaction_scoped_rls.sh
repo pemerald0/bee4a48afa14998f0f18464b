@@ -164,6 +164,15 @@ SQL
     fi
 }
 
+# Recovery preview is callable only with the canonical active PlatformAdmin
+# context; ordinary RLS remains unchanged. Exercise the actual runtime role.
+expect_role_failure "preview recovery without actor" \
+    "SELECT * FROM public.preview_assignment_personalization_recovery_admin(NULL,NULL,NULL,NULL,FALSE)"
+expect_role_failure "preview recovery as teacher" \
+    "BEGIN; SET LOCAL app.user_id = '11111111-1111-1111-1111-111111111111'; SET LOCAL app.user_role = 'Teacher'; SET LOCAL app.elevated_operation = 'false'; SELECT * FROM public.preview_assignment_personalization_recovery_admin(NULL,NULL,NULL,NULL,FALSE)"
+expect_role_failure "preview recovery with elevated platform actor" \
+    "BEGIN; SET LOCAL app.user_id = '11111111-1111-1111-1111-111111111111'; SET LOCAL app.user_role = 'PlatformAdmin'; SET LOCAL app.elevated_operation = 'true'; SELECT * FROM public.preview_assignment_personalization_recovery_admin(NULL,NULL,NULL,NULL,FALSE)"
+
 expect_role_failure "create schema" "CREATE SCHEMA edutalent_forbidden_schema"
 expect_role_failure "create role" "CREATE ROLE edutalent_forbidden_role"
 expect_role_failure "create database" "CREATE DATABASE edutalent_forbidden_database"

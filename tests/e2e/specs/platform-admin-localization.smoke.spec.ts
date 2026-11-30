@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { test, expect, type Page, type Locator } from '@playwright/test';
 import { enforceOfflineAllowlist, assertNoUnexpectedOrigins } from '../fixtures/network-policy';
-import { watchConsole, assertNoConsoleErrors } from '../fixtures/console-guard';
+import { watchConsole, assertNoConsoleErrors, allowHttpResponse } from '../fixtures/console-guard';
 import { expectSidebarRole } from '../fixtures/dashboard-sidebar';
 
 const PASSWORD = 'e2e-password';
@@ -164,6 +164,14 @@ test.afterEach(() => {
   assertNoUnexpectedOrigins();
   assertNoConsoleErrors();
 });
+
+async function openPersonalizationPolicies(page: Page): Promise<void> {
+  const policies = page.getByTestId('admin-personalization-policies');
+  await expect(policies).toBeVisible();
+  if ((await policies.getAttribute('open')) === null) {
+    await policies.locator(':scope > summary').click();
+  }
+}
 
 for (const scenario of [
   {
@@ -445,8 +453,8 @@ for (const scenario of [
             teacherPolicy: 'سیاست معلم',
             recentJobs: 'کارهای اخیر شخصی‌سازی',
             queueSummary: 'صف شخصی‌سازی',
-            retryFailedScope: 'تلاش دوباره خطاهای این محدوده',
-            regenerateCurrent: 'تلاش مجدد با تنظیمات فعلی هوش مصنوعی',
+            retryFailedScope: 'تلاش مجدد با تنظیمات قبلی',
+            regenerateCurrent: 'اجرای مجدد با تنظیمات فعلی',
             cancel: 'انصراف',
             statusLabel: 'وضعیت',
             running: 'در حال اجرا',
@@ -468,8 +476,8 @@ for (const scenario of [
             teacherPolicy: 'Teacher policy',
             recentJobs: 'Recent personalization jobs',
             queueSummary: 'Personalization queue',
-            retryFailedScope: 'Retry failed in this scope',
-            regenerateCurrent: 'Retry with current AI settings',
+            retryFailedScope: 'Retry original settings',
+            regenerateCurrent: 'Regenerate with current settings',
             cancel: 'Cancel',
             statusLabel: 'Status',
             running: 'Running',
@@ -484,7 +492,10 @@ for (const scenario of [
     await expect(page.getByText(copy.title, { exact: true })).toBeVisible();
     await expect(page.getByText(copy.capability, { exact: true })).toBeVisible();
     await expect(page.getByText(copy.queueSummary, { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: copy.retryFailedScope, exact: true }).first()).toBeVisible();
+    const recovery = page.getByTestId('admin-recovery-panel');
+    await expect(recovery).toBeVisible();
+    await expect(recovery.getByTestId('admin-recovery-actions')).toHaveCount(0);
+    await openPersonalizationPolicies(page);
     await expect(page.getByText(copy.schoolPolicy, { exact: true })).toBeVisible();
 
     const schoolCard = page.locator('article').filter({
@@ -500,18 +511,97 @@ for (const scenario of [
     await expect(schoolCard.getByRole('button', { name: copy.savePolicy, exact: true })).toBeVisible();
     await expect(specializationInstructions).toHaveValue(copy.specializationExample);
     await expect(page.getByRole('status')).toContainText(/v[0-9]+/);
-    await expect(schoolCard.getByRole('button', { name: copy.retryFailedScope, exact: true })).toBeVisible();
+    await expect(schoolCard.getByRole('button', { name: copy.retryFailedScope, exact: true })).toHaveCount(0);
+    await recovery.getByTestId('admin-recovery-context').selectOption('scope');
+    await page.getByTestId('admin-recovery-school').selectOption(SCHOOL_A_ID);
+    await expect(recovery.getByTestId('admin-recovery-target')).toContainText('E2E School A');
+    await expect(recovery.getByTestId('admin-recovery-actions').getByRole('button')).toHaveCount(2);
+    // Original-snapshot batch retry must not mutate on open or cancel.
+    const retryRequests: string[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && request.url().includes('/admin/personalization/retry-failed-scope')) {
+        retryRequests.push(request.url());
+      }
+    });
+    await recovery.getByRole('button', { name: copy.retryFailedScope, exact: true }).click();
+    const originalConfirmation = recovery.getByRole('alertdialog');
+    await expect(originalConfirmation).toBeVisible();
+    await expect(originalConfirmation).toContainText(/original saved settings|تنظیمات ذخیره‌شده قبلی/);
+    await expect(originalConfirmation.getByTestId('admin-recovery-preview-count')).toHaveText(/^[1-9][0-9]*$/);
+    await originalConfirmation.getByRole('button', { name: copy.cancel, exact: true }).click();
+    await expect(originalConfirmation).toHaveCount(0);
+    expect(retryRequests).toHaveLength(0);
+
     // New-policy regeneration is intentionally distinct from retrying the old
     // snapshotted provider. Explicit confirmation is required even for school
     // scope and dismissing it must be non-mutating.
-    const regenerate = schoolCard.getByRole('button', {
+    const regenerate = recovery.getByRole('button', {
       name: copy.regenerateCurrent, exact: true,
     });
     await expect(regenerate).toBeVisible();
+
+    // Hold the original-settings request at the browser boundary. No paid
+    // mutation is forwarded; both recovery intents and other scopes must lock
+    // until the request settles, including the failure path.
+    let releaseRetry!: () => void;
+    const heldRetry = new Promise<void>((resolve) => { releaseRetry = resolve; });
+    const retryPath = '/api/admin/personalization/retry-failed-scope';
+    const retryPattern = (url: URL) => url.pathname === retryPath;
+    allowHttpResponse(retryPath, 409);
+    await page.route(retryPattern, async (route) => {
+      await heldRetry;
+      await route.fulfill({ status: 409, contentType: 'text/plain', body: 'Synthetic recovery conflict' });
+    });
+    try {
+      await recovery.getByRole('button', { name: copy.retryFailedScope, exact: true }).click();
+      await originalConfirmation.getByRole('button', {
+        name: /Confirm retry with original settings|تأیید تلاش مجدد با تنظیمات قبلی/,
+      }).click();
+      await expect.poll(() => retryRequests.length).toBe(1);
+      await expect(regenerate).toBeDisabled();
+      await expect(recovery.getByRole('button', { name: copy.retryFailedScope, exact: true })).toBeDisabled();
+      await expect(page.getByTestId('admin-recovery-school')).toBeDisabled();
+      await expect(originalConfirmation.getByRole('button', { name: copy.cancel, exact: true })).toBeDisabled();
+    } finally {
+      releaseRetry();
+      await page.unroute(retryPattern);
+    }
+    await expect(regenerate).toBeEnabled();
+    await expect(page.getByTestId('admin-recovery-result')).toHaveAttribute('role', 'alert');
+    await expect(originalConfirmation).toHaveCount(0);
+
+    // A denied mutation must report failure; a zero response is a distinct
+    // accepted no-op. Neither synthetic response is forwarded to the worker.
+    const retryTrigger = recovery.getByRole('button', { name: copy.retryFailedScope, exact: true });
+    const result = page.getByTestId('admin-recovery-result');
+    allowHttpResponse(retryPath, 403);
+    await page.route(retryPattern, route => route.fulfill({
+      status: 403, contentType: 'text/plain', body: 'Synthetic authorization denial',
+    }), { times: 1 });
+    await retryTrigger.click();
+    await originalConfirmation.getByRole('button', {
+      name: /Confirm retry with original settings|تأیید تلاش مجدد با تنظیمات قبلی/,
+    }).click();
+    await expect(originalConfirmation).toHaveCount(0);
+    await expect(result).toHaveAttribute('role', 'alert');
+    await expect.poll(() => retryRequests.length).toBe(2);
+    await page.route(retryPattern, route => route.fulfill({
+      status: 200, contentType: 'application/json', body: '0',
+    }), { times: 1 });
+    await retryTrigger.click();
+    await originalConfirmation.getByRole('button', {
+      name: /Confirm retry with original settings|تأیید تلاش مجدد با تنظیمات قبلی/,
+    }).click();
+    await expect(result).toHaveAttribute('role', 'status');
+    await expect(result).toContainText(/No eligible jobs were changed|هیچ کار واجد شرایطی تغییر نکرد/);
+    await expect(originalConfirmation).toHaveCount(0);
+    await expect.poll(() => retryRequests.length).toBe(3);
+
     await regenerate.click();
-    const confirmation = schoolCard.getByRole('alertdialog');
+    const confirmation = recovery.getByRole('alertdialog');
     await expect(confirmation).toBeVisible();
     await expect(confirmation).toContainText(/new jobs|کارهای جدید/);
+    await expect(confirmation.getByTestId('admin-recovery-preview')).toBeVisible();
     await confirmation.getByRole('button', { name: copy.cancel }).click();
     await expect(confirmation).toHaveCount(0);
     await schoolCard.getByRole('button', { name: copy.manageTeachers, exact: true }).click();
@@ -524,7 +614,7 @@ for (const scenario of [
     });
     await expect(teacherCard).toBeVisible();
     await expect(teacherCard).toContainText('deepseek-chat-v1');
-    await expect(teacherCard.getByRole('button', { name: copy.retryFailedScope, exact: true })).toBeVisible();
+    await expect(teacherCard.getByRole('button', { name: copy.retryFailedScope, exact: true })).toHaveCount(0);
 
     await expect(page.getByText(copy.recentJobs, { exact: true })).toBeVisible();
     const failedJob = page.locator('article').filter({
@@ -532,14 +622,33 @@ for (const scenario of [
     });
     await expect(failedJob).toBeVisible();
     await expect(failedJob).toContainText(copy.failed);
-    await expect(failedJob).toContainText(copy.queuedAt);
+    const detailsToggle = failedJob.getByTestId('admin-job-details-toggle');
+    await detailsToggle.focus();
+    await detailsToggle.press('Enter');
+    await expect(detailsToggle).toHaveAttribute('aria-expanded', 'true');
+    const timeline = failedJob.getByTestId('admin-job-timeline');
+    await expect(timeline.getByRole('listitem')).toHaveCount(4);
+    await expect(timeline).toContainText(copy.queuedAt);
+    await expect(timeline.locator('[data-recorded-at]').first()).toHaveAttribute('data-recorded-at', /\d{4}-\d{2}-\d{2}/);
+    await expect(failedJob.getByTestId('admin-job-next-action')).toContainText(/Review the diagnostics|جزئیات خطا را بررسی کنید/);
     await expect(failedJob).toContainText(copy.failure);
     const diagnostics = failedJob.locator('details').filter({ has: page.locator('summary').filter({ hasText: /Technical diagnostic details|جزئیات فنی خطا/ }) });
     await expect(diagnostics).toBeVisible();
     await diagnostics.locator('summary').click();
     await expect(diagnostics).toContainText('gateway_unavailable');
     await expect(diagnostics).toContainText(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/);
-    await expect(failedJob.getByRole('button', { name: copy.retryFailedScope, exact: true })).toBeVisible();
+    await expect(failedJob.getByRole('button', { name: copy.retryFailedScope, exact: true })).toHaveCount(0);
+    await recovery.getByTestId('admin-recovery-context').selectOption('job');
+    const jobSelect = recovery.getByTestId('admin-recovery-job');
+    const failedOption = jobSelect.locator('option').filter({ hasText: 'E2E Personalization Unavailable' });
+    await jobSelect.selectOption(await failedOption.getAttribute('value') ?? '');
+    await expect(recovery.getByTestId('admin-recovery-actions').getByRole('button')).toHaveCount(2);
+    const runningOption = jobSelect.locator('option').filter({ hasText: 'E2E Personalization Running' });
+    await jobSelect.selectOption(await runningOption.getAttribute('value') ?? '');
+    await expect(recovery.getByTestId('admin-recovery-actions')).toHaveCount(0);
+    await page.getByTestId('admin-job-status-filter').selectOption('running');
+    await expect(failedJob).toHaveCount(0);
+    await page.getByTestId('admin-job-status-filter').selectOption('');
 
     const runningJob = page.locator('article').filter({
       has: page.getByText('E2E Personalization Running', { exact: true }),
@@ -564,6 +673,75 @@ for (const scenario of [
       await expect(body).not.toContainText('Recent personalization jobs');
       await expect(body).not.toContainText('AI gateway is temporarily unavailable');
     }
+  });
+
+  test(`admin recovery cockpit reflows and preserves accessible actions in ${scenario.locale} @smoke @platform-admin @personalization @i18n @accessibility`, async ({ page }, info) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openAdminRoute(page, scenario.locale, '/dashboard/personalization');
+    const recovery = page.getByTestId('admin-recovery-panel');
+    const filters = page.getByTestId('admin-job-filters');
+    const original = recovery.locator('#admin-recovery-original-trigger');
+    const regenerate = recovery.locator('#admin-recovery-regenerate-trigger');
+    await filters.getByTestId('admin-recovery-school').selectOption(SCHOOL_A_ID);
+    await recovery.getByTestId('admin-recovery-context').selectOption('scope');
+    await expect(original).toBeEnabled();
+    await expect(regenerate).toBeEnabled();
+
+    for (const width of [320, 375, 430, 1280]) {
+      await page.setViewportSize({ width, height: 850 });
+      for (const dark of [false, true]) {
+        await page.evaluate(value => document.documentElement.classList.toggle('dark', value), dark);
+        await expect(original).toBeVisible();
+        await expect(regenerate).toBeVisible();
+        for (const control of [original, regenerate, filters.getByTestId('admin-recovery-school')]) {
+          const measured = await control.evaluate(element => {
+            const css = getComputedStyle(element);
+            const rgb = (value: string) => (value.match(/[\d.]+/g) ?? []).map(Number).slice(0, 3);
+            const lum = (value: number[]) => value.map(channel => {
+              const x = channel / 255;
+              return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+            }).reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
+            const foreground = lum(rgb(css.color));
+            const background = lum(rgb(css.backgroundColor));
+            return {
+              height: element.getBoundingClientRect().height,
+              contrast: (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05),
+            };
+          });
+          expect(measured.height, `${width}px target height`).toBeGreaterThanOrEqual(44);
+          expect(measured.contrast, `${width}px action text contrast`).toBeGreaterThanOrEqual(4.5);
+        }
+        await original.focus();
+        await expect(original).toBeFocused();
+        await expect.poll(() => original.evaluate(element => {
+          const css = getComputedStyle(element);
+          return css.outlineStyle !== 'none' && parseFloat(css.outlineWidth) >= 2;
+        })).toBeTruthy();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
+        if (width === 320 || width === 1280) {
+          await info.attach(`admin-cockpit-${scenario.locale}-${width}-${dark ? 'dark' : 'light'}`, {
+            body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
+            contentType: 'image/png',
+          });
+        }
+      }
+    }
+    // Switching intent or scope cannot inherit a prior confirmation.
+    await original.press('Enter');
+    const dialog = recovery.getByRole('alertdialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toBeFocused();
+    await dialog.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(original).toBeFocused();
+    await original.click();
+    await expect(dialog).toBeVisible();
+    await filters.getByTestId('admin-recovery-school').selectOption('__choose__');
+    await expect(dialog).toHaveCount(0);
+    await expect(recovery.getByTestId('admin-recovery-actions')).toHaveCount(0);
+    await filters.getByTestId('admin-recovery-school').selectOption(SCHOOL_A_ID);
+    await expect(original).toBeEnabled();
+    await expect(dialog).toHaveCount(0);
   });
 
   test(`platform admin audit is readable first and technical on demand in ${scenario.locale} @smoke @final @platform-admin @i18n @workflow-truth`, async ({ page }) => {
@@ -633,11 +811,14 @@ for (const locale of ['en', 'fa'] as const) {
       `);
       await openAdminRoute(page, locale, '/dashboard/personalization');
       const card = page.locator('article').filter({ has: page.getByText('E2E Personalization Unavailable', { exact: true }) });
+      await card.getByTestId('admin-job-details-toggle').click();
       const history = card.locator('details').filter({ has: page.locator('summary').filter({ hasText: /Gateway failure history|تاریخچه خطاهای دروازه/ }) });
       await expect(history).toBeVisible();
       await history.locator('summary').click();
       const observed = history.getByTestId('gateway-failure-record').filter({ hasText: requestId });
       const unknown = history.getByTestId('gateway-failure-record').filter({ hasText: timeoutId });
+      await expect(observed.getByTestId('first-provider-attempt')).toBeVisible();
+      await expect(history.getByTestId('gateway-failure-record').first()).toContainText(requestId);
       await expect(observed).toContainText('model_mismatch');
       await expect(observed).toContainText(/Internal gateway HTTP status|وضعیت HTTP دروازه داخلی/);
       await expect(observed).toContainText(/Observed upstream HTTP status|وضعیت HTTP مشاهده‌شده ارائه‌دهنده/);
@@ -649,6 +830,14 @@ for (const locale of ['en', 'fa'] as const) {
       await expect(history).toContainText(/Assignment personalization chat|گفت‌وگوی شخصی‌سازی تکلیف/);
       await expect(page.getByText(/Last validated provider response|آخرین پاسخ معتبر ارائه‌دهنده/)).toBeVisible();
       await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+      const referenceDisclosure = card.locator('details').filter({ has: page.getByTestId('admin-job-reference') });
+      await referenceDisclosure.locator('summary').click();
+      const jobReference = await card.getByTestId('admin-job-reference').innerText();
+      expect(jobReference).toMatch(/^[0-9a-f-]{36}$/);
+      await referenceDisclosure.getByRole('button', { name: /Copy job reference|کپی شناسه پیگیری کار/ }).focus();
+      await referenceDisclosure.getByRole('button', { name: /Copy job reference|کپی شناسه پیگیری کار/ }).press('Enter');
+      await expect(referenceDisclosure.getByRole('status')).toHaveText(/Job reference copied|شناسه پیگیری کار کپی شد/);
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(jobReference);
       await observed.getByRole('button', { name: /Copy request reference|کپی شناسه پیگیری درخواست/ }).click();
       await expect(observed.getByRole('status')).toHaveText(/Request reference copied|شناسه پیگیری درخواست کپی شد/);
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(requestId);
@@ -666,12 +855,14 @@ for (const locale of ['en', 'fa'] as const) {
       for (const profile of ['deepseek-v41-flash-v1', 'custom-v1:gpt-6-luna']) {
         runFixtureSql(`UPDATE assignment_personalization_school_policies SET llm_profile_id = '${profile}', policy_version = policy_version + 1 WHERE school_id = '${SCHOOL_A_ID}'`);
         await openAdminRoute(page, locale, '/dashboard/personalization');
+        await openPersonalizationPolicies(page);
         const card = page.locator('article').filter({ has: page.getByText('E2E School A', { exact: true }) });
         const profileSelect = card.locator('select').first();
         await expect(card.getByTestId('saved-school-profile')).toContainText(profile);
         await expect(profileSelect).toHaveValue(profile);
         await expect(profileSelect.locator('option:checked')).toHaveAttribute('value', profile);
         await page.reload();
+        await openPersonalizationPolicies(page);
         await expect(profileSelect).toHaveValue(profile);
         // Opening the view must not silently rewrite a saved custom profile.
         expect(runFixtureSql(`SELECT llm_profile_id FROM assignment_personalization_school_policies WHERE school_id = '${SCHOOL_A_ID}'`)).toBe(profile);
@@ -683,6 +874,7 @@ for (const locale of ['en', 'fa'] as const) {
       await expect(card.getByTestId('saved-school-profile')).toContainText('deepseek-chat-v1');
       await expect.poll(() => runFixtureSql(`SELECT llm_profile_id FROM assignment_personalization_school_policies WHERE school_id = '${SCHOOL_A_ID}'`)).toBe('deepseek-chat-v1');
       await page.reload();
+      await openPersonalizationPolicies(page);
       await expect(card.locator('select').first()).toHaveValue('deepseek-chat-v1');
     } finally {
       runFixtureSql(`UPDATE assignment_personalization_school_policies SET llm_profile_id = '${original}', policy_version = policy_version + 1 WHERE school_id = '${SCHOOL_A_ID}'`);
@@ -705,6 +897,7 @@ for (const locale of ['en', 'fa'] as const) {
               override_version = current_override.override_version + 1
       `);
       await openAdminRoute(page, locale, '/dashboard/personalization');
+      await openPersonalizationPolicies(page);
       const schoolCard = page.locator('article').filter({ has: page.getByText('E2E School A', { exact: true }) });
       const teacherCard = page.locator('article').filter({ has: page.getByText('E2E Teacher A', { exact: true }) });
       await schoolCard.getByRole('button', { name: manage, exact: true }).click();
@@ -714,6 +907,7 @@ for (const locale of ['en', 'fa'] as const) {
       await expect(profile).toHaveValue(savedProfile);
       await expect(teacherCard.getByTestId('effective-teacher-policy')).toContainText(savedProfile);
       await page.reload();
+      await openPersonalizationPolicies(page);
       await schoolCard.getByRole('button', { name: manage, exact: true }).click();
       await expect(profile).toHaveValue(savedProfile);
       expect(runFixtureSql(`SELECT llm_profile_id_override FROM ${table} WHERE teacher_id = '${teacherId}'`)).toBe(savedProfile);
@@ -725,6 +919,7 @@ for (const locale of ['en', 'fa'] as const) {
       await expect.poll(() => runFixtureSql(`SELECT llm_profile_id_override FROM ${table} WHERE teacher_id = '${teacherId}'`)).toBe('deepseek-chat-v1');
       await expect(teacherCard.getByTestId('effective-teacher-policy')).toContainText('deepseek-chat-v1');
       await page.reload();
+      await openPersonalizationPolicies(page);
       await schoolCard.getByRole('button', { name: manage, exact: true }).click();
       await expect(profile).toHaveValue('deepseek-chat-v1');
       await expect(teacherCard.getByTestId('effective-teacher-policy')).toContainText('deepseek-chat-v1');

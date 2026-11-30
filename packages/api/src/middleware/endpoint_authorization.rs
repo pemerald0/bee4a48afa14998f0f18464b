@@ -241,6 +241,26 @@ mod tests {
     }
 
     #[test]
+    fn personalization_recovery_preview_is_platform_admin_only() {
+        let path = "/api/admin/personalization/recovery-preview";
+        assert_eq!(
+            authorize_path(path, None),
+            EndpointAuthorizationDecision::Unauthorized
+        );
+        assert_eq!(
+            authorize_path(path, Some("PlatformAdmin")),
+            EndpointAuthorizationDecision::Allow
+        );
+        for role in ["SchoolManager", "Teacher", "Parent", "Student", "admin"] {
+            assert_eq!(
+                authorize_path(path, Some(role)),
+                EndpointAuthorizationDecision::Forbidden,
+                "{role} must not inspect platform recovery eligibility"
+            );
+        }
+    }
+
+    #[test]
     fn school_user_provisioning_is_school_manager_only_and_legacy_create_is_retired() {
         let path = "/api/user_management/provision";
         assert_eq!(

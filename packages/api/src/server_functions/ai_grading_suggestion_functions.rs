@@ -290,6 +290,25 @@ pub(crate) async fn generate_authorized_teacher_suggestion_for_revision(
     }
     validate_authoritative_rubric(&approved.criteria, approved.grade_scale)
         .map_err(|_| ServerFnError::new("grading.invalid_rubric"))?;
+    // All callers (including the durable worker) use this same transaction-
+    // scoped single-flight key. The lock is released on commit/rollback;
+    // a concurrent request never reserves another PDF budget or calls a model.
+    // It is derived only from already-authorized canonical identities.
+    let generation_key = format!(
+        "edutalent:ai-grading:{}:{}:{}",
+        submission_id, source.submission_revision, approved.id
+    );
+    let acquired = sqlx::query_scalar::<_, bool>(
+        "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))",
+    )
+    .bind(generation_key)
+    .fetch_one(pool)
+    .await
+    .map_err(|_| ServerFnError::new("grading.suggestion_unavailable"))?;
+    if !acquired {
+        return Err(ServerFnError::new("grading.generation_in_progress"));
+    }
+
     if let Some(previous) = current_stored_suggestion(
         &pool,
         submission_id,

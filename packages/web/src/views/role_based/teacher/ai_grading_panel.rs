@@ -435,6 +435,8 @@ pub(super) fn AiGradingPanel(
                                 } else if detail.contains("grading.stale_submission") || detail.contains("grading.rubric_conflict") || detail.contains("grading.rubric_revoked") {
                                     generation_blocked.set(true);
                                     "ai_grading.stale"
+                                } else if detail.contains("grading.generation_in_progress") {
+                                    "ai_grading.generation_in_progress"
                                 } else if detail.contains("grading.suggestion_reviewed") {
                                     generation_blocked.set(true);
                                     "ai_grading.reviewed"

@@ -127,13 +127,22 @@ test('synthetic original PDF flows through real queue/worker and Teacher decisio
   let panel = await openReview();
   await panel.getByTestId('rubric-name').fill(mobile ? 'دقت' : 'Accuracy');
   await panel.getByTestId('rubric-points').fill(mobile ? '۲۰' : '20');
+  const approvalResponse = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/ai-grading/rubrics/approve'
+  );
   await panel.getByRole('button', {
     name: mobile ? 'تأیید معیارها' : 'Approve rubric',
   }).click();
+  const approval = await approvalResponse;
+  expect(approval.ok()).toBeTruthy();
+  const approved = await approval.json();
 
   // The actual background worker must claim this newly approved PDF job,
   // authorize Teacher/RLS, read the original, commit a bounded budget and
   // persist a private suggestion returned from the loopback gateway contract.
+  // Keep the worker-only proof intact. A separate exact-key contention
+  // check below uses the already persisted artifact, so cannot replace the
+  // required real worker with a successful interactive request.
   await expect.poll(async () => {
     const current = await api(page).get(
       `/api/ai-grading/suggestions/current?submission_id=${submission.id}`,
@@ -188,6 +197,17 @@ test('synthetic original PDF flows through real queue/worker and Teacher decisio
     expected_revision: submission.revision,
     expected_approval_id: stored.rubric_approval_id,
   };
+  expect(stored.rubric_approval_id).toBe(approved.id);
+  const replays = await Promise.all(Array.from({ length: 3 }, () =>
+    api(page).post('/api/ai-grading/suggestions/generate-for-review', { data: exactRequest }),
+  ));
+  for (const replay of replays) {
+    if (replay.ok()) {
+      expect((await replay.json()).id).toBe(stored.id);
+    } else {
+      expect(await replay.text()).toContain('grading.generation_in_progress');
+    }
+  }
   const replay = await api(page).post('/api/ai-grading/suggestions/generate-for-review', {
     data: exactRequest,
   });

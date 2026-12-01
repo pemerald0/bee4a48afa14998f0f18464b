@@ -79,6 +79,8 @@ pub(crate) fn teacher_ai_grading_translation(
         (Locale::Fa, "ai_grading.provider_unavailable") => Some("سرویس تصحیح هوشمند در دسترس نیست. می‌توانید دستی نمره بدهید."),
         (Locale::En, "ai_grading.reviewed") => Some("This suggestion is no longer pending. Use manual grading or explicitly approve a revised rubric."),
         (Locale::Fa, "ai_grading.reviewed") => Some("این پیشنهاد دیگر در انتظار بررسی نیست. دستی نمره بدهید یا معیارهای اصلاح‌شده را صریحاً تأیید کنید."),
+        (Locale::En, "ai_grading.generation_in_progress") => Some("An analysis request is already active. Refresh the evidence or use manual grading."),
+        (Locale::Fa, "ai_grading.generation_in_progress") => Some("درخواست تحلیل دیگری فعال است. شواهد را تازه‌سازی کنید یا دستی نمره بدهید."),
         _ => None,
     }
 }

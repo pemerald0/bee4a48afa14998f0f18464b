@@ -298,13 +298,12 @@ pub(crate) async fn generate_authorized_teacher_suggestion_for_revision(
         "edutalent:ai-grading:{}:{}:{}",
         submission_id, source.submission_revision, approved.id
     );
-    let acquired = sqlx::query_scalar::<_, bool>(
-        "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))",
-    )
-    .bind(generation_key)
-    .fetch_one(pool)
-    .await
-    .map_err(|_| ServerFnError::new("grading.suggestion_unavailable"))?;
+    let acquired =
+        sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(generation_key)
+            .fetch_one(pool)
+            .await
+            .map_err(|_| ServerFnError::new("grading.suggestion_unavailable"))?;
     if !acquired {
         return Err(ServerFnError::new("grading.generation_in_progress"));
     }

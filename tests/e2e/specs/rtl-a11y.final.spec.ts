@@ -105,14 +105,31 @@ test('shared grading modal exposes generated dialog semantics and keyboard focus
   const labelledBy = await dialog.getAttribute('aria-labelledby');
   expect(labelledBy).toMatch(/^et-dialog-title-/);
   await expect(dialog.locator(`#${labelledBy}`)).toContainText('Grade Submission');
-  await expect(dialog).toContainText('Grade (0-100)');
+  const gradeInput = dialog.getByRole('spinbutton', { name: 'Final teacher grade (0–100)', exact: true });
+  const manualMode = dialog.getByRole('button', { name: 'Grade manually', exact: true });
+  const aiMode = dialog.getByRole('button', { name: 'AI-assisted grading', exact: true });
+  await expect(gradeInput).toBeVisible();
+  await expect(gradeInput).toHaveAttribute('min', '0');
+  await expect(gradeInput).toHaveAttribute('max', '100');
+  await expect(manualMode).toHaveAttribute('aria-pressed', 'true');
+  await expect(aiMode).toHaveAttribute('aria-pressed', 'false');
   await expect(dialog).toBeFocused();
 
+  // The fixture is a text-only submission: the mode buttons precede the
+  // manual grade input in DOM and visual order. Verify every focus stop.
   await page.keyboard.press('Tab');
   const closeButton = dialog.getByRole('button', { name: 'Close', exact: true });
   await expect(closeButton).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(dialog.locator('input[type="number"]')).toBeFocused();
+  await expect(manualMode).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(aiMode).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(gradeInput).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(aiMode).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(manualMode).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(closeButton).toBeFocused();
 });

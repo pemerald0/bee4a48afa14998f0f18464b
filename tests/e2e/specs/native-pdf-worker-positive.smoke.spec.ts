@@ -125,6 +125,18 @@ test('synthetic original PDF flows through real queue/worker and Teacher decisio
     return panel;
   }
   let panel = await openReview();
+  let currentReads = 0;
+  let browserGenerationRequests = 0;
+  let navigations = 0;
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/ai-grading/suggestions/current') currentReads++;
+    if (path === '/api/ai-grading/suggestions/generate' ||
+        path === '/api/ai-grading/suggestions/generate-for-review') browserGenerationRequests++;
+  });
+  page.on('framenavigated', frame => {
+    if (frame === page.mainFrame()) navigations++;
+  });
   await panel.getByTestId('rubric-name').fill(mobile ? 'دقت' : 'Accuracy');
   await panel.getByTestId('rubric-points').fill(mobile ? '۲۰' : '20');
   const approvalResponse = page.waitForResponse(response =>
@@ -151,6 +163,24 @@ test('synthetic original PDF flows through real queue/worker and Teacher decisio
     const suggestion = await current.json();
     return suggestion?.status === 'pending_review' ? 'ready' : 'not-ready';
   }, { timeout: 100_000, intervals: [500, 1000, 1500] }).toBe('ready');
+
+  // The existing mounted workspace must observe canonical worker evidence
+  // without a reload, click, or automatic generation request. Its 5-second
+  // poll has at most 12 attempts; the controlled fixture is deliberately fast.
+  await expect(panel).toContainText('18.00 / 20', { timeout: 20_000 });
+  await expect(panel).toContainText('Synthetic PDF grading evidence: Teacher review required.');
+  expect(navigations).toBe(0);
+  expect(browserGenerationRequests).toBe(0);
+  expect(currentReads).toBeGreaterThan(0);
+  const terminalReads = currentReads;
+  // Observe longer than one configured polling interval to prove terminal
+  // evidence stops the automatic read loop (not a wait for element readiness).
+  await page.waitForTimeout(6_000);
+  expect(currentReads).toBe(terminalReads);
+  expect(browserGenerationRequests).toBe(0);
+  await info.attach(`grading-live-evidence-${locale}`, {
+    body: await page.getByRole('dialog').screenshot(), contentType: 'image/png',
+  });
 
   const realGateway = process.env.E2E_NATIVE_PDF_REAL_GATEWAY === '1';
   const evidenceUrl = realGateway
@@ -219,6 +249,7 @@ test('synthetic original PDF flows through real queue/worker and Teacher decisio
     realGateway ? call.revision === submission.revision : call.submission_id === submission.id,
   )).toHaveLength(1);
 
+  // A subsequent reload independently proves persisted review evidence.
   panel = await openReview();
   await expect(panel).toContainText('18.00 / 20');
   await expect(panel).toContainText('Synthetic PDF grading evidence: Teacher review required.');

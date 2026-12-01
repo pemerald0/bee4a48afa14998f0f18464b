@@ -522,6 +522,70 @@ async fn school_and_teacher_authorization_matrix() {
     .expect("queue created on late teacher approval");
     assert_eq!(queued_at_approval, 1);
 
+    // A separate authorized transaction represents the active worker's
+    // generation lock before any suggestion or provider reservation exists.
+    // The interactive caller must fail closed without reaching model egress.
+    {
+        use crate::rls_context::{AuthorizedActor, AuthorizedTx};
+        use crate::server_functions::ai_grading_suggestion_functions::generate_authorized_teacher_suggestion_for_revision;
+        let actor = AuthorizedActor::new(teacher_a_user, "Teacher", Some(school_a))
+            .expect("valid generation contention actor");
+        let owner = AuthorizedTx::begin(&pool, actor.clone())
+            .await
+            .expect("active generation transaction");
+        let owner_pool = owner.authorized_pool();
+        let key = format!(
+            "edutalent:ai-grading:{}:{}:{}",
+            submissions[0], changed.submission_revision, rubric_id
+        );
+        let acquired = sqlx::query_scalar::<_, bool>(
+            "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))",
+        )
+        .bind(&key)
+        .fetch_one(&owner_pool)
+        .await
+        .expect("acquire active generation key");
+        assert!(acquired);
+
+        let contender = AuthorizedTx::begin(&pool, actor.clone())
+            .await
+            .expect("competing generation transaction");
+        let scoped = contender.authorized_pool();
+        let result = contender
+            .scope(
+                generate_authorized_teacher_suggestion_for_revision(
+                    &scoped,
+                    submissions[0],
+                    teacher_a_user,
+                    Some((changed.submission_revision, rubric_id)),
+                ),
+                Result::is_ok,
+            )
+            .await
+            .expect("finish competing request");
+        let error = result.expect_err("competing inference must stop before egress");
+        assert!(error.to_string().contains("grading.generation_in_progress"));
+
+        owner.rollback().await.expect("release generation lock");
+        let next = AuthorizedTx::begin(&pool, actor)
+            .await
+            .expect("new generation transaction");
+        let scoped = next.authorized_pool();
+        let reacquired = next
+            .scope(
+                sqlx::query_scalar::<_, bool>(
+                    "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))",
+                )
+                .bind(&key)
+                .fetch_one(&scoped),
+                Result::is_ok,
+            )
+            .await
+            .expect("finish next generation transaction")
+            .expect("check released lock");
+        assert!(reacquired, "rollback must release the exact generation key");
+    }
+
     // A queued job is claimable only by the bounded system-job actor.
     // The separate teacher/Student actor cannot call queue functions simply
     // by knowing a job UUID.

@@ -62,6 +62,45 @@ fn parse_teacher_criteria(rows: &[RubricRow], grade_scale: i16) -> Option<Vec<Ex
     Some(entries)
 }
 
+/// Explain individual field errors without replacing the canonical validator.
+/// A synthetic single-criterion check uses the authoritative identifier rules;
+/// the actual approval still validates every criterion and the complete total.
+fn rubric_row_errors(
+    row: &RubricRow,
+    rows: &[RubricRow],
+    grade_scale: i16,
+) -> (Option<&'static str>, Option<&'static str>) {
+    let label = row.label.trim();
+    let name_error = if label.is_empty() {
+        Some("ai_grading.name_required")
+    } else if validate_authoritative_rubric(
+        &[ExpectedCriterion {
+            criterion_id: label.to_string(),
+            possible_points: f64::from(grade_scale),
+        }],
+        grade_scale,
+    )
+    .is_err()
+    {
+        Some("ai_grading.name_invalid")
+    } else if rows
+        .iter()
+        .any(|other| other.key != row.key && other.label.trim() == label)
+    {
+        Some("ai_grading.name_duplicate")
+    } else {
+        None
+    };
+    let points_error = if parse_points(&row.points)
+        .is_some_and(|value| value > 0.0 && value <= f64::from(grade_scale))
+    {
+        None
+    } else {
+        Some("ai_grading.points_invalid")
+    };
+    (name_error, points_error)
+}
+
 /// Model confidence is a fraction in [0, 1], not a percentage.
 /// Treat this as model-reported confidence, never as a calibrated probability.
 fn format_model_confidence(value: f64) -> String {
@@ -86,10 +125,25 @@ pub(super) fn AiGradingPanel(
         }]
     });
     let mut next_key = use_signal(|| 1_u32);
-    let allocated: f64 = rows()
+    let mut show_rubric_errors = use_signal(|| false);
+    let draft_rows = rows();
+    let allocated: f64 = draft_rows
         .iter()
         .filter_map(|row| parse_points(&row.points))
         .sum();
+    let row_states: Vec<_> = draft_rows
+        .iter()
+        .map(|row| {
+            let (name_error, points_error) = if show_rubric_errors() {
+                rubric_row_errors(row, &draft_rows, grade_scale)
+            } else {
+                (None, None)
+            };
+            (row.clone(), name_error, points_error)
+        })
+        .collect();
+    let total_error =
+        show_rubric_errors() && (allocated - f64::from(grade_scale)).abs() > 0.000001;
     let mut confirm_publish = use_signal(|| None::<Uuid>);
     let mut notice = use_signal(|| None::<String>);
     let mut refreshing = use_signal(|| true);
@@ -182,6 +236,7 @@ pub(super) fn AiGradingPanel(
                                     }).collect();
                                     next_key.set(draft.len() as u32);
                                     rows.set(draft);
+                                    show_rubric_errors.set(false);
                                     generation_blocked.set(false);
                                 } else {
                                     notice.set(Some(locale.t("ai_grading.failed")));
@@ -219,13 +274,18 @@ pub(super) fn AiGradingPanel(
                 fieldset { class: "space-y-3 min-w-0",
                     legend { class: "text-sm font-semibold", "{locale.t(\"ai_grading.rubric_label\")}" }
                     p { class: "text-sm", "{locale.t(\"ai_grading.total_allocated\")}: {allocated:.2} / {grade_scale}" }
-                    for (index, row) in rows().into_iter().enumerate() {
+                    if total_error {
+                        p { class: "text-sm text-red-700 dark:text-red-300", "data-testid": "rubric-total-error", "{locale.t(\"ai_grading.total_invalid\")}" }
+                    }
+                    for (index, (row, name_error, points_error)) in row_states.into_iter().enumerate() {
                         div { key: "{row.key}", class: "rounded-xl border border-gray-200 dark:border-gray-700 p-3 space-y-2 min-w-0", "data-testid": "rubric-row",
                             label { class: "block text-sm font-medium", r#for: "rubric-name-{row.key}", "{locale.t(\"ai_grading.criterion_name\")} {index + 1}" }
                             input {
                                 id: "rubric-name-{row.key}",
                                 class: "w-full min-h-[44px] rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-950 px-3",
                                 "data-testid": "rubric-name",
+                                "aria-invalid": if name_error.is_some() { "true" } else { "false" },
+                                "aria-describedby": "rubric-name-error-{row.key}",
                                 disabled: busy() || refreshing(),
                                 value: "{row.label}",
                                 oninput: move |e| {
@@ -237,11 +297,18 @@ pub(super) fn AiGradingPanel(
                                     notice.set(None);
                                 },
                             }
+                            div { id: "rubric-name-error-{row.key}",
+                                if let Some(error) = name_error {
+                                    p { class: "text-sm text-red-700 dark:text-red-300", "data-testid": "rubric-name-error", "{locale.t(error)}" }
+                                }
+                            }
                             label { class: "block text-sm font-medium", r#for: "rubric-points-{row.key}", "{locale.t(\"ai_grading.criterion_points\")}" }
                             input {
                                 id: "rubric-points-{row.key}",
                                 class: "w-full min-h-[44px] rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-950 px-3",
                                 "data-testid": "rubric-points",
+                                "aria-invalid": if points_error.is_some() { "true" } else { "false" },
+                                "aria-describedby": "rubric-points-error-{row.key}",
                                 inputmode: "decimal",
                                 disabled: busy() || refreshing(),
                                 value: "{row.points}",
@@ -253,6 +320,11 @@ pub(super) fn AiGradingPanel(
                                     });
                                     notice.set(None);
                                 },
+                            }
+                            div { id: "rubric-points-error-{row.key}",
+                                if let Some(error) = points_error {
+                                    p { class: "text-sm text-red-700 dark:text-red-300", "data-testid": "rubric-points-error", "{locale.t(error)}" }
+                                }
                             }
                             button {
                                 class: "et-ui-button et-ui-button--md et-ui-button--secondary min-h-[44px]",
@@ -286,6 +358,7 @@ pub(super) fn AiGradingPanel(
                             return;
                         }
                         if let Some(criteria) = parse_teacher_criteria(&rows(), grade_scale) {
+                            show_rubric_errors.set(false);
                             notice.set(None);
                             busy.set(true);
                             spawn(async move {
@@ -303,6 +376,7 @@ pub(super) fn AiGradingPanel(
                                 }
                             });
                         } else {
+                            show_rubric_errors.set(true);
                             notice.set(Some(locale.t("ai_grading.invalid_rubric")));
                         }
                     },

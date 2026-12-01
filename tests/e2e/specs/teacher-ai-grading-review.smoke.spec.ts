@@ -81,6 +81,24 @@ for (const scenario of [
     const names = panel.getByTestId('rubric-name');
     const points = panel.getByTestId('rubric-points');
     await expect(names.first()).toBeVisible();
+    let approvalRequests = 0;
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === '/api/ai-grading/rubrics/approve') approvalRequests++;
+    });
+    const approve = panel.getByRole('button', {
+      name: scenario.locale === 'fa' ? 'تأیید معیارها' : 'Approve rubric',
+    });
+    await points.first().fill(scenario.locale === 'fa' ? '۹۹۹' : '999');
+    await approve.click();
+    await expect(names.first()).toHaveAttribute('aria-invalid', 'true');
+    await expect(points.first()).toHaveAttribute('aria-invalid', 'true');
+    await expect(panel.getByTestId('rubric-name-error')).toContainText(
+      scenario.locale === 'fa' ? 'نام معیار را وارد کنید.' : 'Enter a criterion name.',
+    );
+    await expect(panel.getByTestId('rubric-points-error')).toContainText(
+      scenario.locale === 'fa' ? 'امتیاز مثبت' : 'Enter positive points',
+    );
+    await expect(panel.getByTestId('rubric-total-error')).toBeVisible();
     await names.first().fill('duplicated');
     await points.first().fill('50');
     await panel.getByTestId('rubric-add').click();
@@ -91,6 +109,14 @@ for (const scenario of [
       name: scenario.locale === 'fa' ? 'تأیید معیارها' : 'Approve rubric',
     }).click();
     await expect(panel).toContainText(scenario.invalid);
+    await expect(panel.getByTestId('rubric-name-error')).toHaveCount(2);
+    for (const name of await names.all()) {
+      await expect(name).toHaveAttribute('aria-invalid', 'true');
+    }
+    await expect(panel.getByTestId('rubric-name-error').first()).toContainText(
+      scenario.locale === 'fa' ? 'نام هر معیار باید یکتا باشد.' : 'Each criterion name must be unique.',
+    );
+    expect(approvalRequests).toBe(0);
     await expect(panel.getByRole('button', {
       name: scenario.locale === 'fa' ? 'تأیید و انتشار نمره' : 'Accept & publish grade',
     })).toHaveCount(0);

@@ -93,6 +93,16 @@ pub(crate) fn teacher_ai_grading_translation(
         (Locale::Fa, "ai_grading.ungraded") => Some("در انتظار نمره معلم"),
         (Locale::En, "ai_grading.final_teacher_grade") => Some("Final teacher grade"),
         (Locale::Fa, "ai_grading.final_teacher_grade") => Some("نمره نهایی معلم"),
+        (Locale::En, "ai_grading.name_required") => Some("Enter a criterion name."),
+        (Locale::Fa, "ai_grading.name_required") => Some("نام معیار را وارد کنید."),
+        (Locale::En, "ai_grading.name_invalid") => Some("Use a valid criterion name within the allowed length."),
+        (Locale::Fa, "ai_grading.name_invalid") => Some("نام معتبری در محدوده طول مجاز وارد کنید."),
+        (Locale::En, "ai_grading.name_duplicate") => Some("Each criterion name must be unique."),
+        (Locale::Fa, "ai_grading.name_duplicate") => Some("نام هر معیار باید یکتا باشد."),
+        (Locale::En, "ai_grading.points_invalid") => Some("Enter positive points no greater than the assignment scale."),
+        (Locale::Fa, "ai_grading.points_invalid") => Some("امتیاز مثبت و حداکثر برابر مقیاس تکلیف وارد کنید."),
+        (Locale::En, "ai_grading.total_invalid") => Some("Allocated points must equal the assignment scale."),
+        (Locale::Fa, "ai_grading.total_invalid") => Some("مجموع امتیازها باید برابر مقیاس تکلیف باشد."),
         _ => None,
     }
 }

@@ -170,7 +170,8 @@ test('student sees only persisted enrollment and assignment state @final @workfl
   await expect(gradesDialog.getByText('E2E Class B1', { exact: true })).toHaveCount(0);
 });
 
-test('student submission is graded by the authorized teacher and appears in persisted grades @final @workflows', async ({ page }, testInfo) => {
+test('student submission is graded by the authorized teacher and appears in persisted grades @final @workflows', async ({ page, browser }, testInfo) => {
+  test.setTimeout(90_000);
   const assignmentTitle = testInfo.project.name === 'mobile-chromium'
     ? 'E2E Submission Journey Mobile'
     : 'E2E Submission Journey Desktop';
@@ -201,35 +202,77 @@ test('student submission is graded by the authorized teacher and appears in pers
   await receipt.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(composer).toHaveCount(0);
   await expect(assignmentCard).toContainText('Submitted');
-  await endSessionForRoleSwitch(page);
+  await expect(assignmentCard.getByTestId('assignment-milestones').locator('[aria-current="step"]')).toContainText('Awaiting teacher review');
+  await assignmentCard.getByRole('button', { name: 'View submitted work', exact: true }).click();
+  const saved = page.getByTestId('accepted-submission-receipt');
+  await expect(saved).toContainText(submittedWork);
+  await expect(saved).toContainText('Accepted work is read-only');
+  await expect(saved.locator('textarea')).toHaveCount(0);
+  // Keep this exact student document and receipt mounted while the Teacher publishes.
+  const mountedDocument = await page.evaluate(() => {
+    const marker = Math.random().toString(36).slice(2);
+    document.documentElement.dataset.etReceiptDocument = marker;
+    return marker;
+  });
+  let statusReads = 0;
+  page.on('request', request => {
+    if (['/api/submissions/get_for_assignment', '/api/submissions/eligibility'].includes(new URL(request.url()).pathname)) {
+      statusReads += 1;
+    }
+  });
+  assertNoUnexpectedOrigins();
+  assertNoConsoleErrors();
+  const teacherContext = await browser.newContext({
+    baseURL: new URL(page.url()).origin,
+    viewport: page.viewportSize() ?? undefined,
+    extraHTTPHeaders: { 'x-e2e-allowed-origins': process.env.E2E_ALLOWED_ORIGINS ?? 'http://127.0.0.1:8080,http://127.0.0.1:9100' },
+  });
+  try {
+    const teacherPage = await teacherContext.newPage();
+    await enforceOfflineAllowlist(teacherPage);
+    watchConsole(teacherPage);
+    // The School A teacher sees that submission, records a grade, and persists feedback.
+    await signInEnglish(teacherPage, 'e2e-teacher-a@example.test');
+    await navigateWithIcon(teacherPage, 'grading');
+    await expect(teacherPage.getByText(assignmentTitle, { exact: true })).toBeVisible();
+    await expect(teacherPage.getByText(submittedWork, { exact: true })).toBeVisible();
+    await expect(teacherPage.getByText('submissions.grade_btn', { exact: true })).toHaveCount(0);
+  
+    const submissionCard = teacherPage
+      .getByText(assignmentTitle, { exact: true })
+      .locator('xpath=ancestor::div[contains(@class,"rounded-xl")][.//button[.//span[normalize-space()="grading"]]][1]');
+    await submissionCard.evaluate((element) => element.scrollIntoView({ block: 'center', inline: 'nearest' }));
+    await submissionCard.locator('xpath=.//button[.//span[normalize-space()="grading"]]').click();
+  
+    const gradingDialog = teacherPage.getByRole('dialog');
+    await expect(gradingDialog).toBeVisible();
+    const labelledBy = await gradingDialog.getAttribute('aria-labelledby');
+    expect(labelledBy).toMatch(/^et-dialog-title-/);
+    await expect(gradingDialog.locator(`#${labelledBy}`)).toContainText('Grade Submission');
+    await gradingDialog.locator('input[type="number"]').fill('91');
+    await testInfo.attach(`teacher-grade-handoff-${testInfo.project.name}`,{body:await gradingDialog.screenshot({animations:'disabled'}),contentType:'image/png'});
+    await gradingDialog.locator('textarea').fill(feedback);
+    await gradingDialog.getByRole('button', { name: /Save Grade$/ }).click();
+    await expect(gradingDialog).toHaveCount(0);
+    await expect(teacherPage.getByText(assignmentTitle, { exact: true })).toHaveCount(0);
+  } finally {
+    await teacherContext.close();
+  }
 
-  // The School A teacher sees that submission, records a grade, and persists feedback.
-  await signInEnglish(page, 'e2e-teacher-a@example.test');
-  await navigateWithIcon(page, 'grading');
-  await expect(page.getByText(assignmentTitle, { exact: true })).toBeVisible();
-  await expect(page.getByText(submittedWork, { exact: true })).toBeVisible();
-  await expect(page.getByText('submissions.grade_btn', { exact: true })).toHaveCount(0);
+  await expect(detailsDialog).toContainText(feedback, { timeout: 20_000 });
+  await expect(detailsDialog).toContainText('91/100');
+  await expect(detailsDialog.getByTestId('assignment-milestones').locator('.et-assignment-milestone--complete')).toHaveCount(3);
+  await expect(detailsDialog.getByTestId('assignment-last-checked')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.dataset.etReceiptDocument)).toBe(mountedDocument);
+  await expect(detailsDialog.getByTestId('refresh-assignment-details')).toBeEnabled();
+  const terminalReads = statusReads;
+  // An absence assertion needs to cover longer than the five-second active interval.
+  await page.waitForTimeout(6_000);
+  expect(statusReads, 'terminal receipt must stop automatic status reads').toBe(terminalReads);
+  await page.keyboard.press('Escape');
+  await expect(detailsDialog).toHaveCount(0);
 
-  const submissionCard = page
-    .getByText(assignmentTitle, { exact: true })
-    .locator('xpath=ancestor::div[contains(@class,"rounded-xl")][.//button[.//span[normalize-space()="grading"]]][1]');
-  await submissionCard.evaluate((element) => element.scrollIntoView({ block: 'center', inline: 'nearest' }));
-  await submissionCard.locator('xpath=.//button[.//span[normalize-space()="grading"]]').click();
-
-  const gradingDialog = page.getByRole('dialog');
-  await expect(gradingDialog).toBeVisible();
-  const labelledBy = await gradingDialog.getAttribute('aria-labelledby');
-  expect(labelledBy).toMatch(/^et-dialog-title-/);
-  await expect(gradingDialog.locator(`#${labelledBy}`)).toContainText('Grade Submission');
-  await gradingDialog.locator('input[type="number"]').fill('91');
-  await gradingDialog.locator('textarea').fill(feedback);
-  await gradingDialog.getByRole('button', { name: /Save Grade$/ }).click();
-  await expect(gradingDialog).toHaveCount(0);
-  await expect(page.getByText(assignmentTitle, { exact: true })).toHaveCount(0);
-  await endSessionForRoleSwitch(page);
-
-  // The student reads the persisted grade from the production grade view.
-  await signInEnglish(page, 'e2e-student-a@example.test');
+  // The same authenticated student reads the persisted grade from the grade view.
   await navigateWithIcon(page, 'grade');
   const classCard = page
     .getByText('E2E Class A1', { exact: true })
@@ -239,6 +282,12 @@ test('student submission is graded by the authorized teacher and appears in pers
   const gradesDialog = page.getByRole('dialog');
   await expect(gradesDialog).toContainText(assignmentTitle);
   await expect(gradesDialog).toContainText('91/100');
+  await page.keyboard.press('Escape');
+  await navigateWithIcon(page, 'assignment');
+  await expect(assignmentCard.getByTestId('assignment-milestones').locator('.et-assignment-milestone--complete')).toHaveCount(3);
+  await assignmentCard.getByRole('button', { name: 'View feedback', exact: true }).click();
+  await expect(page.getByRole('dialog')).toContainText('91/100');
+  await expect(page.getByRole('dialog')).toContainText(feedback);
 });
 
 test('parent sees only the authorized child enrollment @final @workflows', async ({ page }) => {

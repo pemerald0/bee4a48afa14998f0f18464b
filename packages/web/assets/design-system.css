@@ -787,6 +787,30 @@ body {
   .et-submission-composer__footer .et-ui-button { flex: 1 1 auto; }
 }
 
+/* Student submission milestones: confirmed facts only; logical RTL layout. */
+.et-assignment-milestones { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--et-space-3); margin-block: var(--et-space-4); padding: var(--et-space-3); list-style: none; background: var(--et-color-surface-subtle); color: var(--et-color-text); border: 1px solid var(--et-color-border); border-radius: var(--et-radius-md); }
+.et-assignment-milestone { display: flex; align-items: flex-start; gap: var(--et-space-2); min-inline-size: 0; overflow-wrap: anywhere; font-size: var(--et-font-sm); }
+.et-assignment-milestone__marker { display: grid; place-items: center; flex: 0 0 1.75rem; block-size: 1.75rem; border: 1px solid var(--et-color-border-strong); border-radius: 50%; color: var(--et-color-text); background: var(--et-color-surface); }
+.et-assignment-milestone--complete .et-assignment-milestone__marker { color: var(--et-color-success); background: var(--et-color-success-soft); }
+.et-assignment-milestone--current .et-assignment-milestone__marker { color: var(--et-color-primary); background: var(--et-color-primary-soft); border-color: var(--et-color-primary); }
+.et-assignment-milestone__status { color: var(--et-color-text-muted); font-size: var(--et-font-xs); }
+@media (max-width: 640px) { .et-assignment-milestones { grid-template-columns: minmax(0, 1fr); } }
+
+.et-assignment-milestone__marker { transition: background-color 180ms ease, border-color 180ms ease; }
+@media (prefers-reduced-motion: reduce) { .et-assignment-milestone__marker { transition: none; } }
+#submission-receipt-heading:focus-visible { outline: 2px solid var(--et-color-focus); outline-offset: 4px; }
+
+/* Student receipt/detail surfaces use paired theme tokens instead of legacy fixed text colors. */
+.et-student-assignment-details { color: var(--et-color-text); background: var(--et-color-surface); min-inline-size: 0; overflow-wrap: anywhere; }
+.et-assignment-detail-muted { color: var(--et-color-text-muted); }
+.et-assignment-detail-body { color: var(--et-color-text); background: var(--et-color-surface-subtle); overflow-wrap: anywhere; }
+.et-assignment-notice--info { color: var(--et-color-info); background: var(--et-color-info-soft); }
+.et-assignment-notice--warning { color: var(--et-color-warning); background: var(--et-color-warning-soft); }
+.et-assignment-notice--success { color: var(--et-color-success); background: var(--et-color-success-soft); }
+.et-student-assignment-details :where(h3, h4, p, bdi, span) { transition-property: none; }
+.et-student-assignment-details .et-assignment-milestone__marker { transition-property: background-color, border-color; }
+@media (prefers-reduced-motion: reduce) { .et-student-assignment-details .et-assignment-milestone__marker { transition: none; } }
+
 /* ET-UX-07: only the grading workspace expands the shared dialog. */
 .et-ui-dialog:has(.et-teacher-grading-workspace) { inline-size: min(68rem, 100%); }
 .et-ui-dialog:has(.et-teacher-grading-workspace) .et-ui-dialog__body { scroll-padding-block-end: 6rem; }

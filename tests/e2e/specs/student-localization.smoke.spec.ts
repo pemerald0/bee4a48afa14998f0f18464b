@@ -208,6 +208,7 @@ for (const locale of ['en', 'fa'] as const) {
 
     dialog = await openFixture('E2E Personalization Fallback');
     await expect(dialog.getByText(copy.fallbackTitle, { exact: true })).toBeVisible();
+    await expect(dialog.getByTestId('assignment-milestones').locator('.et-assignment-milestone--complete')).toHaveCount(0);
     await expect(dialog).toContainText('E2E FALLBACK ORIGINAL CONTENT');
     await expect(dialog.getByRole('button', { name: copy.openSubmission, exact: true })).toBeVisible();
     await page.keyboard.press('Escape');

@@ -422,7 +422,17 @@ fn GradeSubmissionModal(
                             p { class: "text-sm text-gray-500 dark:text-gray-400",
                                 bdi { "{submitted_at}" }
                                 " · "
-                                bdi { dir: "ltr", "/ {submission.grade_scale}" }
+                                "{locale.t(\"ai_grading.assignment_scale\")}: "
+                                bdi { dir: "ltr", "{submission.grade_scale}" }
+                            }
+                            p { class: "text-sm text-gray-700 dark:text-gray-300", "data-testid": "grading-attempt",
+                                if let Some(attempt) = submission.attempt_number {
+                                    "{locale.t(\"ai_grading.accepted_attempt\")}: {attempt}"
+                                } else {
+                                    "{locale.t(\"ai_grading.legacy_attempt\")}"
+                                }
+                                " · "
+                                if submission.grade.is_some() { "{locale.t(\"ai_grading.official_grade_present\")}" } else { "{locale.t(\"ai_grading.ungraded\")}" }
                             }
                         }
                     }
@@ -484,7 +494,7 @@ fn GradeSubmissionModal(
                     // Grade input
                     div {
                         class: "space-y-2",
-                        label { r#for: "teacher-final-grade", class: "block text-sm font-medium text-gray-700 dark:text-gray-300", "{locale.t(\"submissions.grade_range_label\")}" }
+                        label { r#for: "teacher-final-grade", class: "block text-sm font-medium text-gray-700 dark:text-gray-300", "{locale.t(\"ai_grading.final_teacher_grade\")} (0–{locale.max_grade()})" }
                         div {
                             class: "relative",
                             input {

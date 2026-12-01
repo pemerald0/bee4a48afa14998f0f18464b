@@ -121,6 +121,7 @@ test('student PDF and teacher-approved rubric cannot bypass disabled school infe
   await card.getByRole('button').last().click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
+  await expect(dialog.getByTestId('grading-attempt')).toContainText(locale === 'fa' ? 'تلاش ثبت‌شده: 1' : 'Accepted attempt: 1');
   await page.getByRole('dialog').getByTestId('grading-mode-ai').click();
   const panel = dialog.locator('section').filter({
     hasText: locale === 'fa' ? 'دستیار تصحیح هوشمند' : 'AI grading assistant',

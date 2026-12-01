@@ -101,9 +101,9 @@ test('student cannot submit a School B assignment by tampering its object ID @sm
   await expect(assignmentTitle).toBeVisible();
   const assignmentCard = assignmentTitle.locator('xpath=ancestor::article[1]');
   await assignmentCard
-    .getByRole('button', { name: /start assignment|submit late|view submission/i })
+    .getByRole('button', { name: /start assignment|submit late|view submitted work/i })
     .click();
-  await page.getByRole('button', { name: /^start a new attempt$/i }).click();
+  await page.getByRole('button', { name: /^submit a new attempt$/i }).click();
   await expect(page.locator('textarea').first()).toBeEditable();
   await page.locator('textarea').first().fill('School A authorization probe');
 

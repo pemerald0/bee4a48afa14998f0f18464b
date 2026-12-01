@@ -142,8 +142,7 @@ pub(super) fn AiGradingPanel(
             (row.clone(), name_error, points_error)
         })
         .collect();
-    let total_error =
-        show_rubric_errors() && (allocated - f64::from(grade_scale)).abs() > 0.000001;
+    let total_error = show_rubric_errors() && (allocated - f64::from(grade_scale)).abs() > 0.000001;
     let mut confirm_publish = use_signal(|| None::<Uuid>);
     let mut notice = use_signal(|| None::<String>);
     let mut refreshing = use_signal(|| true);

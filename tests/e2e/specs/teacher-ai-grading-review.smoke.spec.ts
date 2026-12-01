@@ -19,7 +19,7 @@ async function establishSession(page: Page, locale: 'en' | 'fa') {
   expect(auth.ok(), `Teacher login failed: ${auth.status()}`).toBeTruthy();
 }
 
-test.beforeEach(async ({ page }, info) => {
+test.beforeEach(async ({ page }) => {
   await enforceOfflineAllowlist(page);
   watchConsole(page);
 });
@@ -45,7 +45,7 @@ for (const scenario of [
     invalid: 'بین ۱ تا ۲۰ معیار متفاوت',
   },
 ]) {
-  test(`teacher AI grading panel is localized, rubric validation is fail-closed in ${scenario.locale} @smoke @teacher @ai-grading @i18n @rtl`, async ({ page }) => {
+  test(`teacher AI grading panel is localized, rubric validation is fail-closed in ${scenario.locale} @smoke @teacher @ai-grading @i18n @rtl`, async ({ page }, info) => {
     await establishSession(page, scenario.locale);
     await page.goto('/dashboard/submissions');
     await expect(page).toHaveURL(/\/dashboard\/submissions$/);

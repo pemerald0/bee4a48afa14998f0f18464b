@@ -5,12 +5,11 @@ import { watchConsole, assertNoConsoleErrors } from '../fixtures/console-guard';
 // Browser + real PostgreSQL/RLS positive Teacher decision boundary. The
 // suggestion is a synthetic DB fixture, not a real provider result, and no
 // inference, PDF dispatch or production school opt-in is enabled.
-type Requests = Pick<APIRequestContext, 'post'>;
+type Requests = Pick<APIRequestContext, 'get' | 'post'>;
 const origin = new URL(process.env.E2E_BASE_URL ?? 'http://127.0.0.1:8080');
 
 function api(page: Page): Requests {
-  return {
-    post: async (path, options: any = {}) => {
+  const call = async (method: 'get' | 'post', path: string, options: any = {}) => {
       const url = new URL(path, origin);
       const headers = { ...options.headers };
       if (url.origin === origin.origin && origin.protocol === 'http:'
@@ -19,9 +18,10 @@ function api(page: Page): Requests {
           .filter(cookie => cookie.domain === origin.hostname && url.pathname.startsWith(cookie.path))
           .map(cookie => `${cookie.name}=${cookie.value}`).join('; ');
       }
-      return page.context().request.post(path, { ...options, headers, maxRedirects: 0 });
-    },
+      return page.context().request[method](path, { ...options, headers, maxRedirects: 0 });
   };
+  return { get: (path, options) => call('get', path, options),
+           post: (path, options) => call('post', path, options) };
 }
 async function login(page: Page, email: string) {
   // Unmount the previous role's Dioxus view before changing the session.

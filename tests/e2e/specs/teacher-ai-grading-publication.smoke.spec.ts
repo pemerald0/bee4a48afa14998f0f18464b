@@ -5,12 +5,11 @@ import { watchConsole, assertNoConsoleErrors } from '../fixtures/console-guard';
 // Browser + real PostgreSQL/RLS positive Teacher decision boundary. The
 // suggestion is a synthetic DB fixture, not a real provider result, and no
 // inference, PDF dispatch or production school opt-in is enabled.
-type Requests = Pick<APIRequestContext, 'post'>;
+type Requests = Pick<APIRequestContext, 'get' | 'post'>;
 const origin = new URL(process.env.E2E_BASE_URL ?? 'http://127.0.0.1:8080');
 
 function api(page: Page): Requests {
-  return {
-    post: async (path, options: any = {}) => {
+  const call = async (method: 'get' | 'post', path: string, options: any = {}) => {
       const url = new URL(path, origin);
       const headers = { ...options.headers };
       if (url.origin === origin.origin && origin.protocol === 'http:'
@@ -19,9 +18,10 @@ function api(page: Page): Requests {
           .filter(cookie => cookie.domain === origin.hostname && url.pathname.startsWith(cookie.path))
           .map(cookie => `${cookie.name}=${cookie.value}`).join('; ');
       }
-      return page.context().request.post(path, { ...options, headers, maxRedirects: 0 });
-    },
+      return page.context().request[method](path, { ...options, headers, maxRedirects: 0 });
   };
+  return { get: (path, options) => call('get', path, options),
+           post: (path, options) => call('post', path, options) };
 }
 async function login(page: Page, email: string) {
   // Unmount the previous role's Dioxus view before changing the session.
@@ -64,7 +64,9 @@ test('teacher alone publishes synthetic AI suggestion; linked Parent and Student
     data: { assignment_id: customAssignment },
   });
   expect(answer.ok()).toBeTruthy();
-  expect((await answer.json()).grade).toBeNull();
+  const before = await answer.json();
+  expect(before.grade).toBeNull();
+  const submissionId = before.id;
 
   await login(page, 'e2e-attachment-parent@example.test');
   await page.goto('/dashboard/children');
@@ -94,6 +96,7 @@ test('teacher alone publishes synthetic AI suggestion; linked Parent and Student
   await card.getByRole('button').last().click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
+  await page.getByRole('dialog').getByTestId('grading-mode-ai').click();
   const panel = dialog.locator('section').filter({
     hasText: mobile ? 'دستیار تصحیح هوشمند' : 'AI grading assistant',
   }).last();
@@ -111,6 +114,15 @@ test('teacher alone publishes synthetic AI suggestion; linked Parent and Student
       ? 'Accept & publish grade'
       : 'رد پیشنهاد',
   }).click();
+  if (action === 'accept') {
+    await expect(panel.getByTestId('confirm-ai-publication')).toBeVisible();
+    const stillPending = await api(page).get(
+      `/api/ai-grading/suggestions/current?submission_id=${submissionId}`,
+    );
+    expect(stillPending.ok()).toBeTruthy();
+    expect((await stillPending.json())?.status).toBe('pending_review');
+    await panel.getByTestId('confirm-ai-publish').click();
+  }
   const review = await reviewResponsePromise;
   expect(review.ok(), `Teacher ${action} failed: ${review.status()}`).toBeTruthy();
   expect(await review.json()).toBe(true);

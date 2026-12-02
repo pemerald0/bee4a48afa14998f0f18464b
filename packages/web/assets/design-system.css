@@ -810,3 +810,19 @@ body {
 .et-student-assignment-details :where(h3, h4, p, bdi, span) { transition-property: none; }
 .et-student-assignment-details .et-assignment-milestone__marker { transition-property: background-color, border-color; }
 @media (prefers-reduced-motion: reduce) { .et-student-assignment-details .et-assignment-milestone__marker { transition: none; } }
+
+/* ET-UX-07: only the grading workspace expands the shared dialog. */
+.et-ui-dialog:has(.et-teacher-grading-workspace) { inline-size: min(68rem, 100%); }
+.et-ui-dialog:has(.et-teacher-grading-workspace) .et-ui-dialog__body { scroll-padding-block-end: 6rem; }
+.et-teacher-grading-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--et-space-5); align-items: start; }
+.et-teacher-grading-workspace { overflow-wrap: anywhere; }
+.et-teacher-grading-workspace :focus-visible { scroll-margin-block: 1rem; }
+.et-teacher-grading-evidence, .et-teacher-grading-controls { min-inline-size: 0; }
+.et-teacher-grading-footer { position: sticky; inset-block-end: 0; padding-block: var(--et-space-3); background: var(--et-color-surface); border-block-start: 1px solid var(--et-color-border); }
+@media (min-width: 900px) {
+  .et-teacher-grading-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); }
+}
+@media (max-width: 640px) {
+  .et-ui-dialog:has(.et-teacher-grading-workspace) { inline-size: 100%; max-block-size: 96dvh; }
+  .et-teacher-grading-footer .et-ui-button { flex: 1 1 auto; }
+}

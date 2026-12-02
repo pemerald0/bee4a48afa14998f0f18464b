@@ -2067,6 +2067,8 @@ pub async fn get_child_attendance_for_parent(
 pub struct TeacherSubmissionInfo {
     pub id: String,
     pub revision: uuid::Uuid,
+    #[serde(default)]
+    pub attempt_number: Option<i16>,
     pub custom_assignment_id: String,
     pub assignment_title: String,
     pub class_name: String,
@@ -2112,6 +2114,10 @@ pub async fn get_pending_submissions_for_teacher(
             SELECT 
                 s.id as submission_id,
                 s.revision,
+                (SELECT h.attempt_number FROM submission_attempts h
+                 WHERE h.custom_assignment_id = s.custom_assignment_id
+                   AND h.submission_id = s.id
+                 ORDER BY h.attempt_number DESC LIMIT 1) AS attempt_number,
                 s.custom_assignment_id,
                 a.title as assignment_title,
                 cs.name as class_name,
@@ -2169,6 +2175,7 @@ pub async fn get_pending_submissions_for_teacher(
                 TeacherSubmissionInfo {
                     id: row.get::<Uuid, _>("submission_id").to_string(),
                     revision: row.get("revision"),
+                    attempt_number: row.get("attempt_number"),
                     custom_assignment_id: row.get::<Uuid, _>("custom_assignment_id").to_string(),
                     assignment_title: row.get("assignment_title"),
                     class_name: row.get("class_name"),
@@ -2237,6 +2244,10 @@ pub async fn get_submissions_for_assignment(
             SELECT 
                 s.id as submission_id,
                 s.revision,
+                (SELECT h.attempt_number FROM submission_attempts h
+                 WHERE h.custom_assignment_id = s.custom_assignment_id
+                   AND h.submission_id = s.id
+                 ORDER BY h.attempt_number DESC LIMIT 1) AS attempt_number,
                 s.custom_assignment_id,
                 a.title as assignment_title,
                 cs.name as class_name,
@@ -2292,6 +2303,7 @@ pub async fn get_submissions_for_assignment(
                 TeacherSubmissionInfo {
                     id: row.get::<Uuid, _>("submission_id").to_string(),
                     revision: row.get("revision"),
+                    attempt_number: row.get("attempt_number"),
                     custom_assignment_id: row.get::<Uuid, _>("custom_assignment_id").to_string(),
                     assignment_title: row.get("assignment_title"),
                     class_name: row.get("class_name"),

@@ -171,6 +171,43 @@ pub async fn generate_teacher_grading_suggestion(
     }
 }
 
+/// Interactive review must bind the teacher's displayed attempt and approval
+/// before any cache lookup or provider egress. Keep the existing endpoint
+/// compatible with its callers; both paths use the same authorized core.
+#[post("/api/ai-grading/suggestions/generate-for-review")]
+pub async fn generate_teacher_grading_suggestion_for_review(
+    submission_id: Uuid,
+    expected_revision: Uuid,
+    expected_approval_id: Uuid,
+) -> Result<StoredGradingSuggestion, ServerFnError> {
+    #[cfg(feature = "server")]
+    {
+        let (user, pool) =
+            crate::server_functions::rls_helpers::extract_user_with_full_rls().await?;
+        if user.role != "Teacher"
+            || submission_id.is_nil()
+            || expected_revision.is_nil()
+            || expected_approval_id.is_nil()
+        {
+            return Err(ServerFnError::new("grading.forbidden"));
+        }
+        let user_id =
+            Uuid::parse_str(&user.id).map_err(|_| ServerFnError::new("grading.forbidden"))?;
+        generate_authorized_teacher_suggestion_for_revision(
+            &pool,
+            submission_id,
+            user_id,
+            Some((expected_revision, expected_approval_id)),
+        )
+        .await
+    }
+    #[cfg(not(feature = "server"))]
+    {
+        let _ = (submission_id, expected_revision, expected_approval_id);
+        Err(ServerFnError::new("server only"))
+    }
+}
+
 /// Shared audited core for both the Teacher HTTP endpoint and a separately
 /// authorized background worker. Caller MUST establish a live Teacher-scoped
 /// AuthorizedTx; this function never reads through a global system-job actor.
@@ -253,6 +290,24 @@ pub(crate) async fn generate_authorized_teacher_suggestion_for_revision(
     }
     validate_authoritative_rubric(&approved.criteria, approved.grade_scale)
         .map_err(|_| ServerFnError::new("grading.invalid_rubric"))?;
+    // All callers (including the durable worker) use this same transaction-
+    // scoped single-flight key. The lock is released on commit/rollback;
+    // a concurrent request never reserves another PDF budget or calls a model.
+    // It is derived only from already-authorized canonical identities.
+    let generation_key = format!(
+        "edutalent:ai-grading:{}:{}:{}",
+        submission_id, source.submission_revision, approved.id
+    );
+    let acquired =
+        sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(generation_key)
+            .fetch_one(pool)
+            .await
+            .map_err(|_| ServerFnError::new("grading.suggestion_unavailable"))?;
+    if !acquired {
+        return Err(ServerFnError::new("grading.generation_in_progress"));
+    }
+
     if let Some(previous) = current_stored_suggestion(
         &pool,
         submission_id,
@@ -262,6 +317,27 @@ pub(crate) async fn generate_authorized_teacher_suggestion_for_revision(
     .await?
     {
         return Ok(previous);
+    }
+
+    // An immutable artifact still occupies this key after rejection.
+    // Fail before provider egress, not after the eventual INSERT conflict.
+    let already_stored = sqlx::query_scalar::<_, bool>(
+        r#"
+        SELECT EXISTS (
+            SELECT 1 FROM public.ai_grading_suggestions
+            WHERE submission_id = $1 AND submission_revision = $2
+              AND rubric_approval_id = $3
+        )
+        "#,
+    )
+    .bind(submission_id)
+    .bind(source.submission_revision)
+    .bind(approved.id)
+    .fetch_one(pool)
+    .await
+    .map_err(|_| ServerFnError::new("grading.suggestion_unavailable"))?;
+    if already_stored {
+        return Err(ServerFnError::new("grading.suggestion_reviewed"));
     }
 
     let llm = ExternalLlmClient::new().map_err(|_| ServerFnError::new("grading.unavailable"))?;

@@ -55,6 +55,12 @@ fn classify(error: &ExecutionError) -> Failure {
                 || value.contains("grading.rubric_approval_required")
             {
                 Failure::Cancel("rubric_revoked")
+            } else if value.contains("grading.suggestion_reviewed") {
+                Failure::Cancel("suggestion_reviewed")
+            } else if value.contains("grading.generation_in_progress") {
+                // Same bounded retry cadence as an unavailable gateway, but
+                // no provider call was made by this competing claim.
+                Failure::Retry("generation_in_progress", true, 30)
             } else if value.contains("grading.pdf_budget_exhausted") {
                 // The operator must explicitly adjust a hard budget.
                 // A bounded automatic retry would only consume more money.
@@ -473,6 +479,18 @@ mod tests {
                 "grading.pdf_school_disabled"
             ))),
             Failure::Cancel("authorization_revoked")
+        );
+        assert_eq!(
+            classify(&ExecutionError::Grading(ServerFnError::new(
+                "grading.generation_in_progress"
+            ))),
+            Failure::Retry("generation_in_progress", true, 30)
+        );
+        assert_eq!(
+            classify(&ExecutionError::Grading(ServerFnError::new(
+                "grading.suggestion_reviewed"
+            ))),
+            Failure::Cancel("suggestion_reviewed")
         );
         assert_eq!(
             classify(&ExecutionError::Grading(ServerFnError::new(

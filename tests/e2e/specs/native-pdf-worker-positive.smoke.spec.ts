@@ -117,6 +117,7 @@ test('synthetic original PDF flows through real queue/worker and Teacher decisio
       .locator('xpath=ancestor::div[contains(@class, "overflow-hidden")][1]');
     await expect(card).toBeVisible();
     await card.getByRole('button').last().click();
+    await page.getByRole('dialog').getByTestId('grading-mode-ai').click();
     const panel = page.getByRole('dialog').locator('section').filter({
       hasText: mobile ? 'دستیار تصحیح هوشمند' : 'AI grading assistant',
     }).last();
@@ -124,14 +125,36 @@ test('synthetic original PDF flows through real queue/worker and Teacher decisio
     return panel;
   }
   let panel = await openReview();
-  await panel.locator('textarea').fill(mobile ? 'دقت | ۲۰' : 'Accuracy | 20');
+  let currentReads = 0;
+  let browserGenerationRequests = 0;
+  let navigations = 0;
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/ai-grading/suggestions/current') currentReads++;
+    if (path === '/api/ai-grading/suggestions/generate' ||
+        path === '/api/ai-grading/suggestions/generate-for-review') browserGenerationRequests++;
+  });
+  page.on('framenavigated', frame => {
+    if (frame === page.mainFrame()) navigations++;
+  });
+  await panel.getByTestId('rubric-name').fill(mobile ? 'دقت' : 'Accuracy');
+  await panel.getByTestId('rubric-points').fill(mobile ? '۲۰' : '20');
+  const approvalResponse = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/ai-grading/rubrics/approve'
+  );
   await panel.getByRole('button', {
     name: mobile ? 'تأیید معیارها' : 'Approve rubric',
   }).click();
+  const approval = await approvalResponse;
+  expect(approval.ok()).toBeTruthy();
+  const approved = await approval.json();
 
   // The actual background worker must claim this newly approved PDF job,
   // authorize Teacher/RLS, read the original, commit a bounded budget and
   // persist a private suggestion returned from the loopback gateway contract.
+  // Keep the worker-only proof intact. A separate exact-key contention
+  // check below uses the already persisted artifact, so cannot replace the
+  // required real worker with a successful interactive request.
   await expect.poll(async () => {
     const current = await api(page).get(
       `/api/ai-grading/suggestions/current?submission_id=${submission.id}`,
@@ -140,6 +163,24 @@ test('synthetic original PDF flows through real queue/worker and Teacher decisio
     const suggestion = await current.json();
     return suggestion?.status === 'pending_review' ? 'ready' : 'not-ready';
   }, { timeout: 100_000, intervals: [500, 1000, 1500] }).toBe('ready');
+
+  // The existing mounted workspace must observe canonical worker evidence
+  // without a reload, click, or automatic generation request. Its 5-second
+  // poll has at most 12 attempts; the controlled fixture is deliberately fast.
+  await expect(panel).toContainText('18.00 / 20', { timeout: 20_000 });
+  await expect(panel).toContainText('Synthetic PDF grading evidence: Teacher review required.');
+  expect(navigations).toBe(0);
+  expect(browserGenerationRequests).toBe(0);
+  expect(currentReads).toBeGreaterThan(0);
+  const terminalReads = currentReads;
+  // Observe longer than one configured polling interval to prove terminal
+  // evidence stops the automatic read loop (not a wait for element readiness).
+  await page.waitForTimeout(6_000);
+  expect(currentReads).toBe(terminalReads);
+  expect(browserGenerationRequests).toBe(0);
+  await info.attach(`grading-live-evidence-${locale}`, {
+    body: await page.getByRole('dialog').screenshot(), contentType: 'image/png',
+  });
 
   const realGateway = process.env.E2E_NATIVE_PDF_REAL_GATEWAY === '1';
   const evidenceUrl = realGateway
@@ -174,6 +215,41 @@ test('synthetic original PDF flows through real queue/worker and Teacher decisio
     });
   }
 
+  // Refresh or repeated requests for the exact approved artifact must reuse
+  // persisted evidence, never initiate an additional paid PDF request.
+  const storedResponse = await api(page).get(
+    `/api/ai-grading/suggestions/current?submission_id=${submission.id}`,
+  );
+  expect(storedResponse.ok()).toBeTruthy();
+  const stored = await storedResponse.json();
+  const exactRequest = {
+    submission_id: submission.id,
+    expected_revision: submission.revision,
+    expected_approval_id: stored.rubric_approval_id,
+  };
+  expect(stored.rubric_approval_id).toBe(approved.id);
+  const replays = await Promise.all(Array.from({ length: 3 }, () =>
+    api(page).post('/api/ai-grading/suggestions/generate-for-review', { data: exactRequest }),
+  ));
+  for (const replay of replays) {
+    if (replay.ok()) {
+      expect((await replay.json()).id).toBe(stored.id);
+    } else {
+      expect(await replay.text()).toContain('grading.generation_in_progress');
+    }
+  }
+  const replay = await api(page).post('/api/ai-grading/suggestions/generate-for-review', {
+    data: exactRequest,
+  });
+  expect(replay.ok()).toBeTruthy();
+  expect((await replay.json()).id).toBe(stored.id);
+  const afterReplay = await page.context().request.get(evidenceUrl);
+  expect(afterReplay.ok()).toBeTruthy();
+  expect((await afterReplay.json()).filter((call: { revision: string; submission_id?: string }) =>
+    realGateway ? call.revision === submission.revision : call.submission_id === submission.id,
+  )).toHaveLength(1);
+
+  // A subsequent reload independently proves persisted review evidence.
   panel = await openReview();
   await expect(panel).toContainText('18.00 / 20');
   await expect(panel).toContainText('Synthetic PDF grading evidence: Teacher review required.');
@@ -183,9 +259,25 @@ test('synthetic original PDF flows through real queue/worker and Teacher decisio
   await panel.getByRole('button', {
     name: action === 'accept' ? 'Accept & publish grade' : 'رد پیشنهاد',
   }).click();
+  if (action === 'accept') {
+    await expect(panel.getByTestId('confirm-ai-publication')).toBeVisible();
+    await panel.getByTestId('confirm-ai-publish').click();
+  }
   const decision = await review;
   expect(decision.ok(), `Teacher ${action}: ${decision.status()}`).toBeTruthy();
   expect(await decision.json()).toBe(true);
+  if (action === 'reject') {
+    const reviewed = await api(page).post('/api/ai-grading/suggestions/generate-for-review', {
+      data: exactRequest,
+    });
+    expect(reviewed.ok()).toBeFalsy();
+    expect(await reviewed.text()).toContain('grading.suggestion_reviewed');
+    const afterReject = await page.context().request.get(evidenceUrl);
+    expect(afterReject.ok()).toBeTruthy();
+    expect((await afterReject.json()).filter((call: { revision: string; submission_id?: string }) =>
+      realGateway ? call.revision === submission.revision : call.submission_id === submission.id,
+    )).toHaveLength(1);
+  }
 
   await login(page, 'e2e-attachment-student@example.test');
   const after = await api(page).post('/api/submissions/get_for_assignment', {

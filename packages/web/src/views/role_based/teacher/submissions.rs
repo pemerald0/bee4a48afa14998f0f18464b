@@ -4,8 +4,8 @@
 //! including listing submissions pending grading and grading interface.
 
 use crate::i18n::{format_product_datetime_text, use_locale, Locale, LocalizedGrade};
+use crate::ui::Dialog;
 use crate::views::role_based::components::DashboardSection;
-use crate::views::role_based::shared::common::Modal;
 use api::server_functions::dashboard_functions::{
     get_pending_submissions_for_teacher, get_submissions_for_assignment, grade_submission,
     TeacherSubmissionInfo,
@@ -313,6 +313,7 @@ fn GradeSubmissionModal(
     on_graded: EventHandler,
 ) -> Element {
     let locale = use_locale();
+    let submitted_at = format_product_datetime_text(&submission.submitted_at, locale.current());
 
     let mut grade_value = use_signal(|| {
         if let Some(g) = submission
@@ -332,13 +333,15 @@ fn GradeSubmissionModal(
 
     let mut feedback_value = use_signal(|| submission.feedback.clone().unwrap_or_default());
     let mut is_submitting = use_signal(|| false);
+    let mut ai_busy = use_signal(|| false);
+    let mut ai_mode = use_signal(|| false);
     let mut error_msg = use_signal(|| None::<String>);
 
     let submission_id = submission.id.clone();
     let expected_revision = submission.revision;
 
     let handle_submit = move |_| {
-        if is_submitting() {
+        if is_submitting() || ai_busy() || ai_mode() {
             return;
         }
         let locale = use_locale();
@@ -358,7 +361,7 @@ fn GradeSubmissionModal(
 
         // Validate range based on locale
         let max_grade = locale.max_grade();
-        if input_val < 0.0 || input_val > max_grade {
+        if !input_val.is_finite() || input_val < 0.0 || input_val > max_grade {
             error_msg.set(Some(format!(
                 "{} (0-{})",
                 locale.t("submissions.validation_range"),
@@ -396,13 +399,15 @@ fn GradeSubmissionModal(
     };
 
     rsx! {
-        Modal {
+        Dialog {
             title: locale.t("submissions.grade_modal_title"),
             open: true,
-            on_close: move |_| if !is_submitting() { on_close.call(()) },
+            busy: is_submitting() || ai_busy(),
+            close_label: locale.t("common.close"),
+            on_close: move |_| if !is_submitting() && !ai_busy() { on_close.call(()) },
             children: rsx! {
                 div {
-                    class: "space-y-6",
+                    class: "et-teacher-grading-workspace space-y-6",
 
                     // Student info header
                     div {
@@ -413,10 +418,27 @@ fn GradeSubmissionModal(
                         }
                         div {
                             h4 { class: "font-bold text-gray-900 dark:text-white", "{submission.student_name}" }
-                            p { class: "text-sm text-gray-500 dark:text-gray-400", "{submission.assignment_title}" }
+                            p { class: "text-sm text-gray-500 dark:text-gray-400 break-words", "{submission.assignment_title}" }
+                            p { class: "text-sm text-gray-500 dark:text-gray-400",
+                                bdi { "{submitted_at}" }
+                                " · "
+                                "{locale.t(\"ai_grading.assignment_scale\")}: "
+                                bdi { dir: "ltr", "{submission.grade_scale}" }
+                            }
+                            p { class: "text-sm text-gray-700 dark:text-gray-300", "data-testid": "grading-attempt",
+                                if let Some(attempt) = submission.attempt_number {
+                                    "{locale.t(\"ai_grading.accepted_attempt\")}: {attempt}"
+                                } else {
+                                    "{locale.t(\"ai_grading.legacy_attempt\")}"
+                                }
+                                " · "
+                                if submission.grade.is_some() { "{locale.t(\"ai_grading.official_grade_present\")}" } else { "{locale.t(\"ai_grading.ungraded\")}" }
+                            }
                         }
                     }
 
+                    div { class: "et-teacher-grading-grid",
+                    section { class: "et-teacher-grading-evidence space-y-4 min-w-0", "data-testid": "grading-evidence",
                     if let Ok(id)=uuid::Uuid::parse_str(&submission.custom_assignment_id) {
                         crate::views::role_based::shared::submission_files::SubmittedOriginals {assignment_id:id}
                     }
@@ -425,31 +447,58 @@ fn GradeSubmissionModal(
                         class: "space-y-2",
                         label { class: "block text-sm font-medium text-gray-700 dark:text-gray-300", "{locale.t(\"submissions.student_work_label\")}" }
                         div {
-                            class: "p-4 bg-gray-50 dark:bg-gray-800 rounded-lg text-gray-700 dark:text-gray-300 max-h-64 overflow-y-auto whitespace-pre-wrap",
+                            class: "p-4 bg-gray-50 dark:bg-gray-800 rounded-lg text-gray-700 dark:text-gray-300 max-h-64 overflow-y-auto whitespace-pre-wrap break-words",
                             "{submission.content}"
                         }
                     }
 
-                    // Teacher-supervised AI grading never silently publishes.
-                    if let (Ok(submission_id), Ok(assignment_id)) = (
-                        uuid::Uuid::parse_str(&submission.id),
-                        uuid::Uuid::parse_str(&submission.custom_assignment_id),
-                    ) {
-                        super::ai_grading_panel::AiGradingPanel {
-                            submission_id,
-                            custom_assignment_id: assignment_id,
-                            grade_scale: submission.grade_scale,
-                            on_graded: on_graded.clone(),
+                    }
+                    section { class: "et-teacher-grading-controls space-y-4 min-w-0", "data-testid": "grading-controls",
+                    div { class: "flex flex-wrap gap-2",
+                        role: "group",
+                        "aria-label": "{locale.t(\"ai_grading.mode_label\")}",
+                        button {
+                            class: if !ai_mode() { "et-ui-button et-ui-button--md et-ui-button--primary min-h-[44px]" } else { "et-ui-button et-ui-button--md et-ui-button--secondary min-h-[44px]" },
+                            "aria-pressed": !ai_mode(),
+                            "data-testid": "grading-mode-manual",
+                            disabled: is_submitting() || ai_busy(),
+                            onclick: move |_| ai_mode.set(false),
+                            "{locale.t(\"ai_grading.manual_mode\")}"
+                        }
+                        if submission.grade.is_none() {
+                            button {
+                                class: if ai_mode() { "et-ui-button et-ui-button--md et-ui-button--primary min-h-[44px]" } else { "et-ui-button et-ui-button--md et-ui-button--secondary min-h-[44px]" },
+                                "aria-pressed": ai_mode(),
+                                "data-testid": "grading-mode-ai",
+                                disabled: is_submitting() || ai_busy(),
+                                onclick: move |_| ai_mode.set(true),
+                                "{locale.t(\"ai_grading.ai_mode\")}"
+                            }
                         }
                     }
-
+                    if ai_mode() {
+                        if let (Ok(submission_id), Ok(assignment_id)) = (
+                            uuid::Uuid::parse_str(&submission.id),
+                            uuid::Uuid::parse_str(&submission.custom_assignment_id),
+                        ) {
+                            super::ai_grading_panel::AiGradingPanel {
+                                submission_id,
+                                expected_revision,
+                                custom_assignment_id: assignment_id,
+                                grade_scale: submission.grade_scale,
+                                on_graded: on_graded.clone(),
+                                busy: ai_busy,
+                            }
+                        }
+                    } else {
                     // Grade input
                     div {
                         class: "space-y-2",
-                        label { class: "block text-sm font-medium text-gray-700 dark:text-gray-300", "{locale.t(\"submissions.grade_range_label\")}" }
+                        label { r#for: "teacher-final-grade", class: "block text-sm font-medium text-gray-700 dark:text-gray-300", "{locale.t(\"ai_grading.final_teacher_grade\")} (0–{locale.max_grade()})" }
                         div {
                             class: "relative",
                             input {
+                                id: "teacher-final-grade",
                                 r#type: "number",
                                 class: "w-full px-4 py-3 pr-12 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent outline-none transition-all text-gray-900 dark:text-white text-lg font-bold",
                                 placeholder: "{locale.max_grade()}",
@@ -469,8 +518,9 @@ fn GradeSubmissionModal(
                     // Feedback textarea
                     div {
                         class: "space-y-2",
-                        label { class: "block text-sm font-medium text-gray-700 dark:text-gray-300", "{locale.t(\"submissions.feedback_optional\")}" }
+                        label { r#for: "teacher-final-feedback", class: "block text-sm font-medium text-gray-700 dark:text-gray-300", "{locale.t(\"submissions.feedback_optional\")}" }
                         textarea {
+                            id: "teacher-final-feedback",
                             class: "w-full px-4 py-3 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent outline-none transition-all resize-none text-gray-900 dark:text-white h-24",
                             placeholder: "{locale.t(\"submissions.feedback_placeholder\")}",
                             disabled: is_submitting(),
@@ -483,6 +533,7 @@ fn GradeSubmissionModal(
                     if let Some(err) = error_msg() {
                         div {
                             class: "p-3 bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 rounded-lg text-sm flex items-center gap-2",
+                            role: "alert",
                             span { class: "material-icons-outlined text-base", "error" }
                             "{err}"
                         }
@@ -490,15 +541,16 @@ fn GradeSubmissionModal(
 
                     // Actions
                     div {
-                        class: "flex justify-end gap-3 pt-4 border-t border-gray-100 dark:border-gray-800",
+                        class: "et-teacher-grading-footer flex flex-wrap justify-end gap-3",
                         button {
-                            class: "px-6 py-2.5 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg font-medium transition-colors",
+                            class: "et-ui-button et-ui-button--lg et-ui-button--secondary min-h-[44px]",
                             disabled: is_submitting(),
                             onclick: move |_| on_close.call(()),
                             "{locale.t(\"common.cancel\")}"
                         }
                         button {
-                            class: "px-6 py-2.5 bg-primary hover:bg-blue-700 text-white rounded-lg font-medium transition-colors flex items-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed",
+                            class: "et-ui-button et-ui-button--lg et-ui-button--primary min-h-[44px]",
+                            "data-testid": "publish-manual-grade",
                             disabled: is_submitting() || grade_value().is_empty(),
                             onclick: handle_submit,
                             if is_submitting() {
@@ -508,6 +560,9 @@ fn GradeSubmissionModal(
                                 span { class: "material-icons-outlined text-lg", "check" }
                                 "{locale.t(\"submissions.save_btn\")}" }
                         }
+                    }
+                    }
+                    }
                     }
                 }
             }

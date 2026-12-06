@@ -32,6 +32,8 @@ pub mod llm_profile;
 pub mod llm_service;
 #[cfg(feature = "server")]
 pub mod material_vectorization_service;
+#[cfg(feature = "server")]
+pub mod parent_update_worker;
 pub mod student_context_service;
 pub mod supabase_auth;
 pub mod validation_service;

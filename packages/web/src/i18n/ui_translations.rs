@@ -83,6 +83,8 @@ pub(crate) fn supplemental_translation(key: &'static str, locale: Locale) -> Opt
         (Locale::Fa, "nav.knowledge_audit") => Some("ممیزی دانش"),
         (Locale::En, "nav.personalization") => Some("AI personalization"),
         (Locale::Fa, "nav.personalization") => Some("شخصی‌سازی هوشمند"),
+        (Locale::En, "nav.parent_updates") => Some("Scheduled parent updates"),
+        (Locale::Fa, "nav.parent_updates") => Some("به‌روزرسانی زمان‌بندی‌شدهٔ والدین"),
         (Locale::En, "nav.knowledge_submissions") => Some("Knowledge submissions"),
         (Locale::Fa, "nav.knowledge_submissions") => Some("ارسال منابع دانشی"),
 
@@ -396,6 +398,7 @@ mod tests {
             "nav.knowledge_assets",
             "nav.knowledge_audit",
             "nav.personalization",
+            "nav.parent_updates",
             "nav.knowledge_submissions",
             "errors.destination_unavailable",
             "errors.generic_title",

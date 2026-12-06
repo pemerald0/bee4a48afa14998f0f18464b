@@ -1,3 +1,4 @@
+use super::platform_admin_parent_updates::PlatformParentUpdatesSection;
 use crate::application::AuthHooks;
 use crate::i18n::{
     format_product_datetime_text, platform_admin_actor_label, platform_admin_audit_action_label,
@@ -83,6 +84,7 @@ pub fn PlatformAdminDashboard(section: String) -> Element {
         let content = match section.as_str() {
             "knowledge-audit" => rsx! { PlatformKnowledgeAuditSection {} },
             "personalization" => rsx! { PlatformPersonalizationSection {} },
+            "parent-updates" => rsx! { PlatformParentUpdatesSection {} },
             _ => rsx! { PlatformKnowledgeReviewSection {} },
         };
         rsx! {

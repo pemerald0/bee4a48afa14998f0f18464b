@@ -63,6 +63,8 @@ server|admin/knowledge-assets/archive|PlatformAdminOnly|PlatformAdmin|platform|k
 server|admin/personalization/overview|PlatformAdminOnly|PlatformAdmin|platform|assignment_personalization|read|bounded_list|required|admin_personalization_functions::get_admin_personalization_overview|-
 server|admin/personalization/teachers|PlatformAdminOnly|PlatformAdmin|platform|assignment_personalization_policy|read|bounded_list|required|admin_personalization_functions::list_admin_personalization_teachers|-
 server|admin/personalization/school-policy|PlatformAdminOnly|PlatformAdmin|platform|assignment_personalization_policy|write|bounded_payload|required|admin_personalization_functions::set_admin_school_personalization_policy|-
+server|admin/parent-updates/schedule|PlatformAdminOnly|PlatformAdmin|platform|parent_update_schedule|read|bounded_payload|security|parent_update_functions::get_parent_update_schedule|-
+server|admin/parent-updates/save-schedule|PlatformAdminOnly|PlatformAdmin|platform|parent_update_schedule|write|bounded_payload|required|parent_update_functions::save_parent_update_schedule|-
 server|admin/personalization/teacher-policy|PlatformAdminOnly|PlatformAdmin|platform|assignment_personalization_policy|write|bounded_payload|required|admin_personalization_functions::set_admin_teacher_personalization_policy|-
 server|admin/personalization/regenerate-current-job|PlatformAdminOnly|PlatformAdmin|platform|assignment_personalization|write|expensive|required|admin_personalization_functions::regenerate_admin_personalization_job_with_current_policy|-
 server|admin/personalization/regenerate-current-scope|PlatformAdminOnly|PlatformAdmin|platform|assignment_personalization|write|expensive|required|admin_personalization_functions::regenerate_admin_personalization_with_current_policy|-
@@ -151,6 +153,9 @@ server|teacher/materials/cancel_vectorization|TeacherOnly|Teacher|session_school
 server|parent/scoped/children|ParentOnly|Parent|session_school|parent_children|read|bounded_list|required|parent_scoped_functions::get_parent_children_scoped|-
 server|parent/scoped/child/grades|ParentOnly|Parent|session_school|parent_child|read|bounded_list|required|parent_scoped_functions::get_child_grades_for_parent_scoped|-
 server|parent/scoped/child/academic-chat|ParentOwnChild|Parent|school|linked_child|write|expensive|required|parent_scoped_functions::ask_parent_academic_chat|-
+server|parent/scoped/child/ai-update-feed|ParentOwnChild|Parent|school|linked_child|read|bounded_payload|security|parent_update_functions::get_parent_update_feed|-
+server|parent/scoped/child/ai-update-consent|ParentOwnChild|Parent|school|linked_child|write|bounded_payload|required|parent_update_functions::set_parent_update_subscription|-
+server|parent/scoped/child/ai-interactive-consent|ParentOwnChild|Parent|school|linked_child|write|bounded_payload|required|parent_update_functions::set_parent_chat_consent|-
 server|parent/scoped/child/assignments|ParentOnly|Parent|session_school|parent_child|read|bounded_list|required|parent_scoped_functions::get_child_assignments_for_parent_scoped|-
 server|teacher/scoped/knowledge-assets/toggle|TeacherOnly|Teacher|session_school|teacher_context_asset|write|standard|required|knowledge_selection_functions::toggle_teacher_knowledge_asset_scoped|-
 server|submissions/attachments/reserve|StudentOnly|Student|session_school|student_assignment|write|bounded_payload|required|submission_attachment_functions::reserve_submission_attachment|-

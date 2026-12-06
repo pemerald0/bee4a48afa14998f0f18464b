@@ -27,6 +27,7 @@ pub mod knowledge_readiness;
 pub mod knowledge_selection_functions;
 pub mod notification_functions;
 pub mod parent_scoped_functions;
+pub mod parent_update_functions;
 pub mod profile_change_requests;
 pub mod rls_helpers;
 pub mod school_functions;

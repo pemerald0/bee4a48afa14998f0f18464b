@@ -42,7 +42,7 @@ impl RoutingService {
             SystemRole::PlatformAdmin => {
                 matches!(
                     section,
-                    "knowledge-assets" | "knowledge-audit" | "personalization"
+                    "knowledge-assets" | "knowledge-audit" | "personalization" | "parent-updates"
                 )
             }
             SystemRole::SchoolManager => match section {
@@ -190,6 +190,11 @@ impl RoutingService {
                         "personalization",
                         locale.t("nav.personalization"),
                         "psychology",
+                    ),
+                    NavigationItem::section(
+                        "parent-updates",
+                        locale.t("nav.parent_updates"),
+                        "schedule_send",
                     ),
                 ]);
             }
@@ -480,6 +485,23 @@ mod tests {
         assert!(!RoutingService::can_access_dashboard_section(
             &platform, "overview"
         ));
+    }
+
+    #[test]
+    fn scheduled_parent_updates_are_platform_admin_only() {
+        let route = "/dashboard/parent-updates";
+        assert!(RoutingService::can_access_route(
+            &user(SystemRole::PlatformAdmin),
+            route
+        ));
+        for role in [
+            SystemRole::SchoolManager,
+            SystemRole::Teacher,
+            SystemRole::Student,
+            SystemRole::Parent,
+        ] {
+            assert!(!RoutingService::can_access_route(&user(role), route));
+        }
     }
 
     #[test]

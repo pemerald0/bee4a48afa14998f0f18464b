@@ -104,6 +104,10 @@ async fn main() {
         app_state.services.pool.clone(),
     );
 
+    let _parent_update_worker = api::services::parent_update_worker::start_parent_update_worker(
+        app_state.services.raw_pool.clone(),
+    );
+
     let _attachment_cleanup =
         api::services::submission_attachment_cleanup::start_submission_attachment_cleanup(
             app_state.clone(),

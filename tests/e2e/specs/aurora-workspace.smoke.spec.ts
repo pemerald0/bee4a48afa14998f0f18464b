@@ -6,7 +6,7 @@ import { watchConsole, assertNoConsoleErrors } from '../fixtures/console-guard';
 
 async function signIn(page: Page, email: string): Promise<void> {
   await page.goto('/');
-  await page.locator('input[type="email"]').fill(email);
+  await page.getByLabel(/^(Phone number or email|شماره موبایل یا ایمیل)(\s*\*)?$/i).fill(email);
   await page.locator('input[type="password"]').fill('e2e-password');
   await page.getByRole('button', { name: /sign in|ورود/i }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
@@ -431,7 +431,7 @@ test('Aurora sign-in matches the workspace on desktop and mobile without changin
   expect(desktopHitTest.brandContentBounded, 'desktop headline and brand boxes must fit inside their panel').toBeTruthy();
   expect(desktopHitTest.brandPanelWithinViewport, JSON.stringify(desktopHitTest.brandPosition)).toBeTruthy();
   expect(desktopHitTest.brandInkWithinViewport, 'the rendered brand text must not be cropped at the left screen edge').toBeTruthy();
-  await expect(page.locator('input[type="email"]')).toBeVisible();
+  await expect(page.getByLabel(/^(Phone number or email|شماره موبایل یا ایمیل)(\s*\*)?$/i)).toBeVisible();
   await expect(page.locator('input[type="password"]')).toBeVisible();
   await testInfo.attach('aurora-login-desktop', {
     body: await page.screenshot({ fullPage: false }),
@@ -527,7 +527,7 @@ test('Aurora login remains clickable in Persian RTL desktop layout @smoke @auror
     });
   });
   expect(rtlBrandInkFits, 'RTL rendered brand text must be fully inside the desktop panel').toBeTruthy();
-  await page.locator('input[type="email"]').fill('e2e-manager-a@example.test');
+  await page.getByLabel(/^(Phone number or email|شماره موبایل یا ایمیل)(\s*\*)?$/i).fill('e2e-manager-a@example.test');
   await page.locator('input[type="password"]').fill('e2e-password');
   await signIn.click();
   await expect(page).toHaveURL(/\/dashboard$/);

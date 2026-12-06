@@ -18,7 +18,7 @@ async function signInStudent(page: Page, locale: 'en' | 'fa'): Promise<void> {
     localStorage.setItem('edutalent_locale', selectedLocale);
   }, locale);
   await page.goto('/');
-  await page.locator('input[type="email"]').fill('e2e-student-a@example.test');
+  await page.getByLabel(/^(Phone number or email|شماره موبایل یا ایمیل)(\s*\*)?$/i).fill('e2e-student-a@example.test');
   await page.locator('input[type="password"]').fill(PASSWORD);
   await page.getByRole('button', { name: /sign in|ورود/i }).click();
   await expect(page).toHaveURL(/\/dashboard$/);

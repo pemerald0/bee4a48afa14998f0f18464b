@@ -14,7 +14,7 @@ async function signIn(page: Page, email: string): Promise<void> {
       Array.from(sheet.cssRules).some(rule => rule.cssText.includes('.et-mobile-bottom-nav__item'))
     )
   ), { message: 'mobile navigation CSS must be available before sign-in' }).toBeTruthy();
-  await page.locator('input[type="email"]').fill(email);
+  await page.getByLabel(/^(Phone number or email|شماره موبایل یا ایمیل)(\s*\*)?$/i).fill(email);
   await page.locator('input[type="password"]').fill('e2e-password');
   await page.getByRole('button', { name: /sign in|ورود/i }).click();
   await expect(page).toHaveURL(/\/dashboard$/);

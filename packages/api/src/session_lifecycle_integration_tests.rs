@@ -307,6 +307,7 @@ async fn session_lifecycle_is_enforced_end_to_end() {
     assert_eq!(active_login.status().as_u16(), 200);
     let active_set_cookies = set_cookie_headers(active_login.headers());
     assert_session_cookie_policy(&active_set_cookies, false);
+    assert_setup_cookie_cleared(&active_set_cookies);
     let active_cookie_header = cookie_request_header(&active_set_cookies);
 
     let phone_login = client
@@ -444,7 +445,9 @@ async fn session_lifecycle_is_enforced_end_to_end() {
         .await
         .expect("logout request");
     assert_eq!(logout.status().as_u16(), 200);
-    assert_session_cookie_policy(&set_cookie_headers(logout.headers()), true);
+    let logout_cookies = set_cookie_headers(logout.headers());
+    assert_session_cookie_policy(&logout_cookies, true);
+    assert_setup_cookie_cleared(&logout_cookies);
 
     std::env::remove_var("SUPABASE_JWT_ISSUER");
     application_task.abort();
@@ -468,8 +471,18 @@ fn cookie_request_header(set_cookies: &[String]) -> String {
 }
 
 fn assert_session_cookie_policy(set_cookies: &[String], removal: bool) {
-    assert_eq!(set_cookies.len(), 2, "expected access and refresh cookies");
-    for cookie in set_cookies {
+    let session_cookies: Vec<_> = set_cookies
+        .iter()
+        .filter(|cookie| {
+            cookie.starts_with("access_token=") || cookie.starts_with("refresh_token=")
+        })
+        .collect();
+    assert_eq!(
+        session_cookies.len(),
+        2,
+        "expected access and refresh cookies"
+    );
+    for cookie in session_cookies {
         let lower = cookie.to_ascii_lowercase();
         assert!(lower.contains("path=/"), "{cookie}");
         assert!(lower.contains("httponly"), "{cookie}");
@@ -479,4 +492,13 @@ fn assert_session_cookie_policy(set_cookies: &[String], removal: bool) {
             assert!(lower.contains("max-age=0"), "{cookie}");
         }
     }
+}
+
+fn assert_setup_cookie_cleared(cookies: &[String]) {
+    assert!(cookies.iter().any(|cookie| {
+        let lower = cookie.to_ascii_lowercase();
+        lower.starts_with("__secure-edu_first_login=")
+            && lower.contains("path=/api/auth/first-login")
+            && lower.contains("max-age=0")
+    }));
 }

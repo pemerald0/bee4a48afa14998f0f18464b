@@ -202,7 +202,9 @@ pub async fn login_handler(
     LOGIN_RATE_LIMITER.clear(&rate_key).await;
     LOGIN_RATE_LIMITER.clear(&alias_key).await;
 
-    let mut jar = jar.add(access_cookie(grant.access_token));
+    let mut jar = jar
+        .add(access_cookie(grant.access_token))
+        .add(crate::first_login::setup_removal_cookie());
     if let Some(refresh_token_value) = grant.refresh_token.filter(|value| !value.is_empty()) {
         jar = jar.add(refresh_cookie(refresh_token_value));
     }
@@ -394,7 +396,8 @@ pub async fn change_password_handler(
 pub async fn logout_handler(jar: CookieJar) -> impl IntoResponse {
     let jar = jar
         .add(access_removal_cookie())
-        .add(refresh_removal_cookie());
+        .add(refresh_removal_cookie())
+        .add(crate::first_login::setup_removal_cookie());
     (jar, Json(serde_json::json!({"message": "Logged out"})))
 }
 

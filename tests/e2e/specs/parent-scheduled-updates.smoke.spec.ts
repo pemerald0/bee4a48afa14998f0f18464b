@@ -62,7 +62,14 @@ test('Parent can find an automatic update in notifications and chat and revoke f
   });
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  await expect(page.getByRole('textbox', { name: 'Your question' })).toBeVisible();
+  const mobileComposer = page.getByRole('textbox', { name: 'Your question' });
+  await expect(mobileComposer).toBeInViewport({ ratio: 0.95 });
+  const composerBox = await mobileComposer.boundingBox();
+  const navigationBox = await page.locator('.et-mobile-bottom-nav').boundingBox();
+  expect(composerBox).not.toBeNull();
+  expect(navigationBox).not.toBeNull();
+  expect(composerBox!.y + composerBox!.height).toBeLessThan(navigationBox!.y);
+  await mobileComposer.click({ trial: true });
   await testInfo.attach('parent-chat-mobile', {
     body: await page.screenshot({ animations: 'disabled' }),
     contentType: 'image/png',

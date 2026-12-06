@@ -84,7 +84,11 @@ fn reveal_latest_turn() {
         .and_then(|document| document.get_element_by_id(TRANSCRIPT_ID))
     {
         // Scroll the bounded conversation, not the dashboard or the mobile page.
-        transcript.set_scroll_top(transcript.scroll_height());
+        if transcript.scroll_height() > transcript.client_height() {
+            transcript.set_scroll_top(transcript.scroll_height());
+        } else if let Some(conversation) = transcript.parent_element() {
+            conversation.set_scroll_top(conversation.scroll_height());
+        }
     }
 }
 
@@ -299,138 +303,42 @@ fn ChildConversation(child_id: String) -> Element {
     transcript.sort_by_cached_key(TranscriptItem::timestamp);
 
     rsx! {
-        if let Some(status) = update_feed {
-            if status.school_schedule_enabled || status.enabled {
-                div { class: "et-parent-chat__subscription",
-                    label {
-                        input {
-                            r#type: "checkbox",
-                            "aria-label": locale.t("parent.ai.updates"),
-                            "aria-describedby": "et-parent-chat-subscription-copy",
-                            checked: shown_enabled,
-                            disabled: subscription_busy(),
-                            onchange: move |event| {
-                                let id = pref_child_id.clone();
-                                let enabled = event.checked();
-                                let lang = locale.current().code().to_string();
-                                subscription_busy.set(true);
-                                subscription_override.set(Some(enabled));
-                                subscription_error.set(false);
-                                spawn(async move {
-                                    if set_parent_update_subscription(id, enabled, lang).await.is_err() {
-                                        subscription_override.set(Some(confirmed_enabled));
-                                        subscription_error.set(true);
-                                    }
-                                    feed.restart();
-                                    subscription_busy.set(false);
-                                });
-                            },
-                        }
-                        span { "{locale.t(\"parent.ai.updates\")}" }
-                    }
-                    p { id: "et-parent-chat-subscription-copy", "{locale.t(\"parent.ai.updates_consent\")}" }
-                    if subscription_error() {
-                        p { class: "et-parent-chat__settings-error", role: "status", "{locale.t(\"parent.ai.updates_error\")}" }
-                    }
-                }
-            }
-        }
-        div {
-            id: TRANSCRIPT_ID,
-            class: "et-parent-chat__history",
-            role: "log",
-            tabindex: if is_empty { "-1" } else { "0" },
-            "aria-label": locale.t("parent.ai.history"),
-            for entry in transcript {
-                match entry {
-                    TranscriptItem::Scheduled(index, update) => rsx! { article {
-                        key: "scheduled-{update.id}",
-                        class: "et-parent-chat__message et-parent-chat__message--scheduled",
-                        onmounted: move |_| {
-                            if index + 1 == scheduled_count && reveal_new_schedule {
-                                reveal_latest_turn();
+        div { class: "et-parent-chat__conversation",
+            if let Some(status) = update_feed {
+                if status.school_schedule_enabled || status.enabled {
+                    div { class: "et-parent-chat__subscription",
+                        label {
+                            input {
+                                r#type: "checkbox",
+                                "aria-label": locale.t("parent.ai.updates"),
+                                "aria-describedby": "et-parent-chat-subscription-copy",
+                                checked: shown_enabled,
+                                disabled: subscription_busy(),
+                                onchange: move |event| {
+                                    let id = pref_child_id.clone();
+                                    let enabled = event.checked();
+                                    let lang = locale.current().code().to_string();
+                                    subscription_busy.set(true);
+                                    subscription_override.set(Some(enabled));
+                                    subscription_error.set(false);
+                                    spawn(async move {
+                                        if set_parent_update_subscription(id, enabled, lang).await.is_err() {
+                                            subscription_override.set(Some(confirmed_enabled));
+                                            subscription_error.set(true);
+                                        }
+                                        feed.restart();
+                                        subscription_busy.set(false);
+                                    });
+                                },
                             }
-                        },
-                        div { class: "et-parent-chat__reply",
-                            span { class: "et-parent-chat__reply-mark", SparkIcon {} }
-                            div { class: "et-parent-chat__reply-body",
-                                p { class: "et-parent-chat__byline",
-                                    strong { "{locale.t(\"parent.ai.updates_sender\")}" }
-                                    span { class: "et-parent-chat__badge", "{locale.t(\"parent.ai.scheduled\")}" }
-                                    span { class: "et-parent-chat__date", "{format_product_datetime_text(&update.as_of, locale.current())}" }
-                                }
-                                p { class: "et-parent-chat__text", dir: "auto", "{update.answer}" }
-                            }
+                            span { "{locale.t(\"parent.ai.updates\")}" }
                         }
-                    } },
-                    TranscriptItem::Interactive(number, turn) => rsx! { article {
-                    key: "question-{number}",
-                    class: "et-parent-chat__message",
-                    onmounted: move |_| { reveal_latest_turn(); },
-                    p { class: "et-parent-chat__bubble", dir: "auto", "{turn.question}" }
-                    div { class: "et-parent-chat__reply",
-                        span { class: "et-parent-chat__reply-mark", SparkIcon {} }
-                        div { class: "et-parent-chat__reply-body",
-                            p { class: "et-parent-chat__byline",
-                                strong { "{locale.t(\"parent.ai.assistant\")}" }
-                                span { class: "et-parent-chat__date", "{format_product_datetime_text(&turn.as_of, locale.current())}" }
-                            }
-                            p { class: "et-parent-chat__text", dir: "auto", "{turn.answer}" }
-                        }
-                    }
-                    } },
-                }
-            }
-            if let Some(outgoing) = pending_question {
-                div { class: "et-parent-chat__message", onmounted: move |_| { reveal_latest_turn(); },
-                    p { class: "et-parent-chat__bubble", dir: "auto", "{outgoing}" }
-                    p { class: "et-parent-chat__loading", role: "status",
-                        span { class: "et-parent-chat__loading-dot", "aria-hidden": "true" }
-                        "{locale.t(\"parent.ai.generating\")}"
-                    }
-                }
-            }
-        }
-        if is_empty {
-            div { class: "et-parent-chat__welcome",
-                span { class: "et-parent-chat__mark", SparkIcon {} }
-                p { class: "et-parent-chat__welcome-title", "{locale.t(\"parent.ai.welcome\")}" }
-                p { class: "et-parent-chat__empty", role: "status", "{locale.t(\"parent.ai.empty\")}" }
-                div { class: "et-parent-chat__suggestions",
-                    for key in ["parent.ai.example_missing", "parent.ai.example_home"] {
-                        button {
-                            key: "{key}",
-                            r#type: "button",
-                            onclick: move |_| {
-                                question.set(locale.t(key).to_string());
-                                if let Some(element) = composer() {
-                                    spawn(async move { let _ = element.set_focus(true).await; });
-                                }
-                            },
-                            "{locale.t(key)}"
+                        p { id: "et-parent-chat-subscription-copy", "{locale.t(\"parent.ai.updates_consent\")}" }
+                        if subscription_error() {
+                            p { class: "et-parent-chat__settings-error", role: "status", "{locale.t(\"parent.ai.updates_error\")}" }
                         }
                     }
                 }
-            }
-        }
-        if feed_status.as_ref().is_some_and(Result::is_err) {
-            div { class: "et-parent-chat__feed-status",
-                p { role: "status", "{locale.t(\"parent.ai.updates_load_error\")}" }
-                button { r#type: "button", class: "et-parent-chat__secondary",
-                    onclick: move |_| feed.restart(), "{locale.t(\"common.retry\")}"
-                }
-            }
-        }
-        form {
-            class: "et-parent-chat__composer",
-            "data-testid": "parent-chat-composer",
-            "data-chat-consent": if consented { "enabled" } else if saved_interactive.is_some() || interactive_override().is_some() { "disabled" } else { "unknown" },
-            onsubmit: move |event| {
-                event.prevent_default();
-                send();
-            },
-            if send_error() {
-                p { class: "et-parent-chat__error", role: "alert", "{locale.t(\"parent.ai.unavailable\")}" }
             }
             if !consented && (saved_interactive.is_some() || interactive_override().is_some()) {
                 div { class: "et-parent-chat__consent", "data-testid": "parent-chat-opt-in",
@@ -447,13 +355,111 @@ fn ChildConversation(child_id: String) -> Element {
                     }
                 }
             }
+            div {
+                id: TRANSCRIPT_ID,
+                class: "et-parent-chat__history",
+                role: "log",
+                tabindex: if is_empty { "-1" } else { "0" },
+                "aria-label": locale.t("parent.ai.history"),
+                for entry in transcript {
+                    match entry {
+                        TranscriptItem::Scheduled(index, update) => rsx! { article {
+                            key: "scheduled-{update.id}",
+                            class: "et-parent-chat__message et-parent-chat__message--scheduled",
+                            onmounted: move |_| {
+                                if index + 1 == scheduled_count && reveal_new_schedule {
+                                    reveal_latest_turn();
+                                }
+                            },
+                            div { class: "et-parent-chat__reply",
+                                span { class: "et-parent-chat__reply-mark", SparkIcon {} }
+                                div { class: "et-parent-chat__reply-body",
+                                    p { class: "et-parent-chat__byline",
+                                        strong { "{locale.t(\"parent.ai.updates_sender\")}" }
+                                        span { class: "et-parent-chat__badge", "{locale.t(\"parent.ai.scheduled\")}" }
+                                        span { class: "et-parent-chat__date", "{format_product_datetime_text(&update.as_of, locale.current())}" }
+                                    }
+                                    p { class: "et-parent-chat__text", dir: "auto", "{update.answer}" }
+                                }
+                            }
+                        } },
+                        TranscriptItem::Interactive(number, turn) => rsx! { article {
+                        key: "question-{number}",
+                        class: "et-parent-chat__message",
+                        onmounted: move |_| { reveal_latest_turn(); },
+                        p { class: "et-parent-chat__bubble", dir: "auto", "{turn.question}" }
+                        div { class: "et-parent-chat__reply",
+                            span { class: "et-parent-chat__reply-mark", SparkIcon {} }
+                            div { class: "et-parent-chat__reply-body",
+                                p { class: "et-parent-chat__byline",
+                                    strong { "{locale.t(\"parent.ai.assistant\")}" }
+                                    span { class: "et-parent-chat__date", "{format_product_datetime_text(&turn.as_of, locale.current())}" }
+                                }
+                                p { class: "et-parent-chat__text", dir: "auto", "{turn.answer}" }
+                            }
+                        }
+                        } },
+                    }
+                }
+                if let Some(outgoing) = pending_question {
+                    div { class: "et-parent-chat__message", onmounted: move |_| { reveal_latest_turn(); },
+                        p { class: "et-parent-chat__bubble", dir: "auto", "{outgoing}" }
+                        p { class: "et-parent-chat__loading", role: "status",
+                            span { class: "et-parent-chat__loading-dot", "aria-hidden": "true" }
+                            "{locale.t(\"parent.ai.generating\")}"
+                        }
+                    }
+                }
+            }
+            if is_empty {
+                div { class: "et-parent-chat__welcome",
+                    span { class: "et-parent-chat__mark", SparkIcon {} }
+                    p { class: "et-parent-chat__welcome-title", "{locale.t(\"parent.ai.welcome\")}" }
+                    p { class: "et-parent-chat__empty", role: "status", "{locale.t(\"parent.ai.empty\")}" }
+                    div { class: "et-parent-chat__suggestions",
+                        for key in ["parent.ai.example_missing", "parent.ai.example_home"] {
+                            button {
+                                key: "{key}",
+                                r#type: "button",
+                                onclick: move |_| {
+                                    question.set(locale.t(key).to_string());
+                                    if let Some(element) = composer() {
+                                        spawn(async move { let _ = element.set_focus(true).await; });
+                                    }
+                                },
+                                "{locale.t(key)}"
+                            }
+                        }
+                    }
+                }
+            }
+            if feed_status.as_ref().is_some_and(Result::is_err) {
+                div { class: "et-parent-chat__feed-status",
+                    p { role: "status", "{locale.t(\"parent.ai.updates_load_error\")}" }
+                    button { r#type: "button", class: "et-parent-chat__secondary",
+                        onclick: move |_| feed.restart(), "{locale.t(\"common.retry\")}"
+                    }
+                }
+            }
+        }
+        form {
+            class: "et-parent-chat__composer",
+            "data-testid": "parent-chat-composer",
+            "data-chat-consent": if consented { "enabled" } else if saved_interactive.is_some() || interactive_override().is_some() { "disabled" } else { "unknown" },
+            onsubmit: move |event| {
+                event.prevent_default();
+                send();
+            },
+            if send_error() {
+                p { class: "et-parent-chat__error", role: "alert", "{locale.t(\"parent.ai.unavailable\")}" }
+            }
             if interactive_error() {
                 p { class: "et-parent-chat__error", role: "status", "{locale.t(\"parent.ai.chat_consent_error\")}" }
             }
             div { class: "et-parent-chat__input-wrap",
-                label { class: "sr-only", r#for: "et-parent-chat-question", "{locale.t(\"parent.ai.question\")}" }
                 textarea {
                     id: "et-parent-chat-question",
+                    "aria-label": locale.t("parent.ai.question"),
                     rows: "2",
                     maxlength: "{QUESTION_LIMIT}",
                     placeholder: locale.t("parent.ai.placeholder"),

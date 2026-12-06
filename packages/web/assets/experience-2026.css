@@ -1900,6 +1900,7 @@
 .et-parent-chat__state,
 .et-parent-chat__welcome,
 .et-parent-chat__subscription,
+.et-parent-chat__consent,
 .et-parent-chat__feed-status,
 .et-parent-chat__composer {
   inline-size: min(100%, var(--et-chat-column, 48rem));
@@ -1983,6 +1984,12 @@
   block-size: 1.04rem;
   margin-block-start: 2px;
   accent-color: var(--et-color-primary);
+}
+.et-parent-chat__conversation {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-inline-size: 0;
 }
 .et-parent-chat__history {
   inline-size: min(100%, calc(var(--et-chat-column, 48rem) + 10px));
@@ -2217,6 +2224,44 @@
   .et-parent-chat__reply { gap: 8px; }
   .et-parent-chat__bubble { max-inline-size: 91%; }
   .et-parent-chat__welcome { padding-block: 18px; }
+}
+/* On portrait-sized screens the composer stays above the portal bottom nav.
+   The conversation scrolls independently; shorter/keyboard views retain normal page scrolling. */
+@media (max-width: 767px) and (min-height: 560px) {
+  .et-dashboard-shell .et-dashboard-content-inner:has(> .et-parent-chat .et-parent-chat__composer) {
+    box-sizing: border-box;
+    block-size: 100%;
+    padding-block: 12px calc(94px + env(safe-area-inset-bottom));
+  }
+  .et-parent-chat:has(.et-parent-chat__composer) {
+    block-size: 100%;
+    min-block-size: 0;
+  }
+  .et-parent-chat:has(.et-parent-chat__composer) .et-parent-chat__subtitle {
+    display: none;
+  }
+  .et-dashboard-shell .et-parent-chat__workspace:has(.et-parent-chat__composer) {
+    flex: 1;
+    min-block-size: 0;
+  }
+  .et-parent-chat__scope { flex: none; }
+  .et-parent-chat__conversation {
+    min-block-size: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    padding-inline: 2px;
+  }
+  .et-parent-chat__conversation > :not(.et-parent-chat__history) { flex-shrink: 0; }
+  .et-parent-chat__conversation .et-parent-chat__history {
+    flex: none;
+    max-block-size: none;
+    overflow: visible;
+  }
+  .et-parent-chat__composer {
+    flex: none;
+    max-block-size: 55%;
+    overflow-y: auto;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .et-parent-chat__loading-dot { animation: none; }

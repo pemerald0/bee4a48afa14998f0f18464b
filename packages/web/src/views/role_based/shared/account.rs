@@ -278,25 +278,6 @@ fn profile_phone_change(original: &str, edited: &str) -> Result<Option<serde_jso
     Ok(Some(serde_json::Value::String(normalized)))
 }
 
-#[cfg(test)]
-#[test]
-fn profile_phone_edits_distinguish_removal_formatting_and_invalid_input() {
-    assert_eq!(profile_phone_change("", " "), Ok(None));
-    assert_eq!(
-        profile_phone_change("+989123456789", "۰۹۱۲۳۴۵۶۷۸۹"),
-        Ok(None)
-    );
-    assert_eq!(
-        profile_phone_change("+989123456789", ""),
-        Ok(Some(serde_json::Value::Null))
-    );
-    assert_eq!(
-        profile_phone_change("", "۰۹۱۲۳۴۵۶۷۸۹"),
-        Ok(Some(serde_json::json!("+989123456789")))
-    );
-    assert_eq!(profile_phone_change("", "not a phone"), Err(()));
-}
-
 #[component]
 fn ProfileEditor(
     name: String,
@@ -530,7 +511,25 @@ async fn submit_password_change(
 
 #[cfg(test)]
 mod tests {
-    use super::avatar_initials;
+    use super::{avatar_initials, profile_phone_change};
+
+    #[test]
+    fn profile_phone_edits_distinguish_removal_formatting_and_invalid_input() {
+        assert_eq!(profile_phone_change("", " "), Ok(None));
+        assert_eq!(
+            profile_phone_change("+989123456789", "۰۹۱۲۳۴۵۶۷۸۹"),
+            Ok(None)
+        );
+        assert_eq!(
+            profile_phone_change("+989123456789", ""),
+            Ok(Some(serde_json::Value::Null))
+        );
+        assert_eq!(
+            profile_phone_change("", "۰۹۱۲۳۴۵۶۷۸۹"),
+            Ok(Some(serde_json::json!("+989123456789")))
+        );
+        assert_eq!(profile_phone_change("", "not a phone"), Err(()));
+    }
 
     #[test]
     fn avatars_support_western_and_persian_names() {

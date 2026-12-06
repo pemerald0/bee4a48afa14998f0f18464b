@@ -46,7 +46,6 @@ test('Platform admin can save a school-specific cadence and prompt @smoke @platf
   await expect(enabled).not.toBeChecked();
 });
 
-
 test('Parent can find an automatic update in notifications and chat and revoke future updates @smoke @parent @workflow-truth', async ({ page }, testInfo) => {
   await signIn(page, 'e2e-parent-b@example.test');
   await page.goto('/dashboard');
@@ -56,12 +55,19 @@ test('Parent can find an automatic update in notifications and chat and revoke f
 
   await page.getByRole('combobox', { name: 'Student' }).selectOption({ label: 'E2E Student B' });
   await expect(page.getByRole('log')).toContainText('Synthetic parent update for School B.');
-  if (process.env.EDUTALENT_CAPTURE_PARENT_CHAT === '1') {
-    await page.screenshot({ path: testInfo.outputPath('parent-chat-desktop.png'), animations: 'disabled' });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.screenshot({ path: testInfo.outputPath('parent-chat-mobile.png'), animations: 'disabled' });
-    await page.setViewportSize({ width: 1280, height: 720 });
-  }
+  const desktopViewport = page.viewportSize();
+  await testInfo.attach('parent-chat-desktop', {
+    body: await page.screenshot({ animations: 'disabled' }),
+    contentType: 'image/png',
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await expect(page.getByRole('textbox', { name: 'Your question' })).toBeVisible();
+  await testInfo.attach('parent-chat-mobile', {
+    body: await page.screenshot({ animations: 'disabled' }),
+    contentType: 'image/png',
+  });
+  if (desktopViewport) await page.setViewportSize(desktopViewport);
   const automatic = page.getByRole('checkbox', { name: 'Automatic student updates' });
   await expect(automatic).not.toBeChecked();
   await automatic.check();

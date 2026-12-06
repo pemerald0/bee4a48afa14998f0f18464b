@@ -1,7 +1,5 @@
-use super::settings::profile::ProfileSettings;
 use super::{
-    ClassManagementSection, ManagerKnowledgeUploadSection, ReportsSection, SettingsSection,
-    UserManagementSection,
+    ClassManagementSection, ManagerKnowledgeUploadSection, ReportsSection, UserManagementSection,
 };
 use crate::application::AuthHooks;
 use crate::i18n::{use_locale, Locale};
@@ -30,8 +28,6 @@ pub fn SchoolManagerDashboard(section: String) -> Element {
             "users" => rsx! { UserManagementSection {} },
             "classes" => rsx! { ClassManagementSection {} },
             "knowledge-submissions" => rsx! { ManagerKnowledgeUploadSection {} },
-            "settings" => rsx! { SettingsSection {} },
-            "profile" => rsx! { ProfileSettings {} },
             "reports"
                 if api::product_capabilities::PRODUCTION_PRODUCT_CAPABILITIES
                     .school_manager_reports =>

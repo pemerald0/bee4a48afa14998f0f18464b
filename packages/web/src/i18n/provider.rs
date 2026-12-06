@@ -1,8 +1,8 @@
 //! Locale provider and language switching for the web application.
 
 use super::{
-    parent_translation, platform_admin_translation, student_translation, supplemental_translation,
-    t, teacher_ai_grading_translation, teacher_assignments_translation,
+    account_translation, parent_translation, platform_admin_translation, student_translation,
+    supplemental_translation, t, teacher_ai_grading_translation, teacher_assignments_translation,
     teacher_classes_translation, teacher_dashboard_translation, Locale, LocalizedGrade,
 };
 use dioxus::prelude::*;
@@ -23,6 +23,12 @@ impl LocaleContext {
         *self.locale.write() = locale;
     }
 
+    pub fn set_browser_preference(&mut self, locale: Locale) {
+        self.set(locale);
+        apply_document_locale(locale);
+        persist_locale(locale);
+    }
+
     pub fn toggle(&mut self) {
         let next = match self.current() {
             Locale::En => Locale::Fa,
@@ -40,7 +46,8 @@ impl LocaleContext {
     }
 
     pub fn t(&self, key: &'static str) -> String {
-        student_translation(key, self.current())
+        account_translation(key, self.current())
+            .or_else(|| student_translation(key, self.current()))
             .or_else(|| parent_translation(key, self.current()))
             .or_else(|| platform_admin_translation(key, self.current()))
             .or_else(|| teacher_dashboard_translation(key, self.current()))
@@ -161,9 +168,7 @@ pub fn LanguageSwitcher(
                 "aria-label": "{label}",
                 onchange: move |evt| {
                     if let Some(new_locale) = Locale::from_code(&evt.value()) {
-                        locale_ctx.set(new_locale);
-                        apply_document_locale(new_locale);
-                        persist_locale(new_locale);
+                        locale_ctx.set_browser_preference(new_locale);
                     }
                 },
                 for locale in Locale::all().iter() {

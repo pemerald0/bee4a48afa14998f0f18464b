@@ -200,6 +200,19 @@ const server = http.createServer((req, res) => {
       return;
     }
 
+    if (req.method === 'PUT' && url.pathname.startsWith('/auth/v1/admin/users/')) {
+      const userId = decodeURIComponent(url.pathname.slice('/auth/v1/admin/users/'.length));
+      const entry = [...USERS.entries()].find(([, id]) => id === userId);
+      const payload = parseBody(body);
+      if (!entry || typeof payload?.password !== 'string' || !payload.password) {
+        json(res, entry ? 400 : 404, { message: 'Unable to update the user' });
+        return;
+      }
+      PASSWORDS.set(entry[0], payload.password);
+      json(res, 200, { id: userId, email: entry[0] });
+      return;
+    }
+
     if (req.method === 'DELETE' && url.pathname.startsWith('/auth/v1/admin/users/')) {
       const userId = decodeURIComponent(url.pathname.slice('/auth/v1/admin/users/'.length));
       const entry = [...USERS.entries()].find(([, id]) => id === userId);

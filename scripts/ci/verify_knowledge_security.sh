@@ -771,3 +771,8 @@ SQL
 # notification boundary. Run the synthetic tenant/redelivery checks on both
 # targeted and final database proof, with no configured AI provider.
 bash "$(dirname "${BASH_SOURCE[0]}")/verify_parent_updates_rls.sh"
+
+# Profile decisions and account aliases use the same scoped database boundary.
+bash "$(dirname "${BASH_SOURCE[0]}")/verify_scoped_profile_approval_rls.sh"
+bash "$(dirname "${BASH_SOURCE[0]}")/verify_account_alias_rls.sh"
+bash "$(dirname "${BASH_SOURCE[0]}")/verify_first_login_credentials_rls.sh"

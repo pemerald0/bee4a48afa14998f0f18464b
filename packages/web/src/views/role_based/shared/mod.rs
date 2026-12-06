@@ -1,9 +1,9 @@
 // Shared components used across different role-based views
 
+pub mod account;
 pub mod charts;
 pub mod common;
 pub mod forms;
-pub mod profile_request;
 pub mod tables;
 
 pub use charts::*;

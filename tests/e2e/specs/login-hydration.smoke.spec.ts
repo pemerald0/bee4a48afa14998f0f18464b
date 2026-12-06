@@ -25,7 +25,7 @@ for (const locale of ['en', 'fa']) {
     try {
       await page.goto('/', { waitUntil: 'domcontentloaded' });
       const form = page.locator('form.et-auth-form');
-      const email = page.getByLabel(/^(Email Address|آدرس ایمیل|ایمیل)(\s*\*)?$/i);
+      const email = page.getByLabel(/^(Phone number or email|شماره موبایل یا ایمیل)(\s*\*)?$/i);
       const password = page.getByLabel(/^(Password|رمز عبور)(\s*\*)?$/i);
       const submit = page.getByRole('button', { name: /^(Sign In|ورود)$/i });
       await expect(form).toHaveAttribute('aria-busy', 'true');
@@ -38,7 +38,7 @@ for (const locale of ['en', 'fa']) {
       await expect(email).toBeEnabled();
       await expect(password).toBeEnabled();
       await expect(submit).toBeEnabled();
-      await email.fill('e2e-teacher-a@example.test');
+      await email.fill(locale === 'fa' ? '+۱ (۲۰۲) ۵۵۵-۰۱۰۰' : 'e2e-teacher-a@example.test');
       await password.fill('e2e-password');
       const login = page.waitForResponse(response =>
         response.url().endsWith('/api/auth/login') && response.request().method() === 'POST');

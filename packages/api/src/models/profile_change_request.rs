@@ -1,4 +1,4 @@
-use crate::domain::{UserId, PcrStatus, ProfileChangeRequestId};
+use crate::domain::{PcrStatus, ProfileChangeRequestId, UserId};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -57,7 +57,7 @@ pub struct DecideProfileChangeRequestRequest {
 }
 
 /// Response payload for profile change request operations
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileChangeRequestResponse {
     pub id: ProfileChangeRequestId,
     pub user: UserInfo,
@@ -67,6 +67,10 @@ pub struct ProfileChangeRequestResponse {
     pub decided_by: Option<UserInfo>,
     pub decided_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
+    #[serde(default)]
+    pub approval_role: Option<String>,
+    #[serde(default)]
+    pub rejection_reason: Option<String>,
 }
 
 /// Brief user information included in profile change request responses
@@ -100,6 +104,8 @@ impl From<ProfileChangeRequestWithDetails> for ProfileChangeRequestResponse {
             }),
             decided_at: pcr.decided_at,
             created_at: pcr.created_at,
+            approval_role: None,
+            rejection_reason: None,
         }
     }
 }

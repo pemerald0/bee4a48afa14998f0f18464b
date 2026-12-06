@@ -8,7 +8,7 @@ const PASSWORD = 'e2e-password';
 
 async function signIn(page: Page, email: string): Promise<void> {
   await page.goto('/');
-  await page.locator('input[type="email"]').fill(email);
+  await page.getByLabel(/^(Phone number or email|شماره موبایل یا ایمیل)(\s*\*)?$/i).fill(email);
   await page.locator('input[type="password"]').fill(PASSWORD);
   await page.getByRole('button', { name: /sign in|ورود/i }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
@@ -158,7 +158,10 @@ test('login form controls follow the visible keyboard order @final @accessibilit
       await page.evaluate(() => {
         const element = document.activeElement;
         if (!(element instanceof HTMLElement)) return '';
-        if (element instanceof HTMLInputElement) return `input:${element.type}`;
+        if (element instanceof HTMLInputElement) {
+          if (element.matches('.et-auth-form input[autocomplete="username"]')) return 'input:sign-in-identifier';
+          return `input:${element.type}`;
+        }
         if (element instanceof HTMLAnchorElement) return `href:${element.getAttribute('href') ?? ''}`;
         if (element instanceof HTMLButtonElement) return `button:${element.type}`;
         return element.tagName.toLowerCase();
@@ -166,11 +169,11 @@ test('login form controls follow the visible keyboard order @final @accessibilit
     );
   }
 
-  const emailIndex = visited.indexOf('input:email');
+  const identifierIndex = visited.indexOf('input:sign-in-identifier');
   const passwordIndex = visited.indexOf('input:password');
   const submitIndex = visited.indexOf('button:submit');
 
-  expect(emailIndex, `email not keyboard reachable: ${visited.join(' -> ')}`).toBeGreaterThanOrEqual(0);
-  expect(passwordIndex, `password not keyboard reachable: ${visited.join(' -> ')}`).toBeGreaterThan(emailIndex);
+  expect(identifierIndex, `phone or email field not keyboard reachable: ${visited.join(' -> ')}`).toBeGreaterThanOrEqual(0);
+  expect(passwordIndex, `password not keyboard reachable: ${visited.join(' -> ')}`).toBeGreaterThan(identifierIndex);
   expect(submitIndex, `submit not keyboard reachable: ${visited.join(' -> ')}`).toBeGreaterThan(passwordIndex);
 });

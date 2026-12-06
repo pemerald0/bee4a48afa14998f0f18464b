@@ -7,7 +7,7 @@ const PASSWORD = 'e2e-password';
 async function signInAdmin(page: import('@playwright/test').Page): Promise<void> {
   await page.addInitScript(() => localStorage.setItem('edutalent_locale', 'en'));
   await page.goto('/');
-  await page.locator('input[type="email"]').fill('e2e-admin@example.test');
+  await page.getByLabel(/^(Phone number or email|شماره موبایل یا ایمیل)(\s*\*)?$/i).fill('e2e-admin@example.test');
   await page.locator('input[type="password"]').fill(PASSWORD);
   await page.getByRole('button', { name: /sign in|ورود/i }).click();
   await expect(page).toHaveURL(/\/dashboard$/);

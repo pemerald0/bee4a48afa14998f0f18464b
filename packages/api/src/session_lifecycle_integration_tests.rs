@@ -3,19 +3,19 @@ use crate::config::{
     Config, DatabaseConfig, JwtConfig, LoggingConfig, ServerConfig, SupabaseConfig,
 };
 use crate::domain::UserInfo;
-use crate::handlers::{login_handler, logout_handler};
+use crate::handlers::{auth::change_password_handler, login_handler, logout_handler};
 use crate::middleware::auth_guard::auth_middleware;
 use axum::extract::{Query, Request, State};
-use axum::http::StatusCode as AxumStatusCode;
+use axum::http::{HeaderMap, StatusCode as AxumStatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
 use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
 use once_cell::sync::Lazy;
 use reqwest::header::{HeaderMap as ReqwestHeaderMap, COOKIE, SET_COOKIE};
 use serde_json::{json, Value};
 use sqlx::Row;
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
@@ -40,6 +40,7 @@ struct MockAuthState {
     deleted_user_id: Uuid,
     active_email: String,
     inactive_email: String,
+    active_password: Arc<Mutex<String>>,
 }
 
 async fn mock_jwks() -> Json<Value> {
@@ -61,9 +62,11 @@ async fn mock_token(
     Query(query): Query<HashMap<String, String>>,
     Json(payload): Json<Value>,
 ) -> Response {
+    let valid_password = payload.get("password").and_then(Value::as_str)
+        == Some(state.active_password.lock().await.as_str());
     match query.get("grant_type").map(String::as_str) {
         Some("password") => match payload.get("email").and_then(Value::as_str) {
-            Some(email) if email == state.active_email => token_grant(
+            Some(email) if email == state.active_email && valid_password => token_grant(
                 issue_token(&state, state.active_user_id, &state.active_email, 3_600),
                 "active-refresh",
             ),
@@ -90,6 +93,25 @@ async fn mock_token(
         },
         _ => (AxumStatusCode::BAD_REQUEST, "unsupported grant").into_response(),
     }
+}
+
+async fn mock_change_password(
+    State(state): State<MockAuthState>,
+    headers: HeaderMap,
+    Json(payload): Json<Value>,
+) -> AxumStatusCode {
+    if !headers
+        .get("authorization")
+        .and_then(|h| h.to_str().ok())
+        .is_some_and(|h| h.starts_with("Bearer "))
+    {
+        return AxumStatusCode::UNAUTHORIZED;
+    }
+    let Some(password) = payload.get("password").and_then(Value::as_str) else {
+        return AxumStatusCode::BAD_REQUEST;
+    };
+    *state.active_password.lock().await = password.to_owned();
+    AxumStatusCode::OK
 }
 
 fn token_grant(access_token: String, refresh_token: &str) -> Response {
@@ -158,10 +180,16 @@ async fn session_lifecycle_is_enforced_end_to_end() {
         deleted_user_id,
         active_email: active_email.clone(),
         inactive_email: inactive_email.clone(),
+        active_password: Arc::new(Mutex::new("correct-password".into())),
     };
     let mock_router = Router::new()
         .route("/auth/v1/.well-known/jwks.json", get(mock_jwks))
         .route("/auth/v1/token", post(mock_token))
+        .route("/auth/v1/user", put(mock_change_password))
+        .route(
+            "/auth/v1/logout",
+            post(|| async { AxumStatusCode::NO_CONTENT }),
+        )
         .with_state(mock_state.clone());
     let mock_task = tokio::spawn(async move {
         axum::serve(mock_listener, mock_router)
@@ -238,9 +266,18 @@ async fn session_lifecycle_is_enforced_end_to_end() {
         .expect("insert session test user");
     }
 
+    let phone = format!("+1202555{:04}", active_user_id.as_u128() % 10_000);
+    sqlx::query("UPDATE public.users SET phone_number=$2 WHERE id=$1")
+        .bind(active_user_id)
+        .bind(&phone)
+        .execute(&*app_state.services.raw_pool)
+        .await
+        .expect("seed login phone");
+
     let application = Router::new()
         .route("/api/auth/login", post(login_handler))
         .route("/api/auth/logout", post(logout_handler))
+        .route("/api/auth/change-password", post(change_password_handler))
         .route("/protected", get(protected))
         .layer(axum::middleware::from_fn(auth_middleware))
         .layer(Extension(app_state.clone()));
@@ -270,7 +307,21 @@ async fn session_lifecycle_is_enforced_end_to_end() {
     assert_eq!(active_login.status().as_u16(), 200);
     let active_set_cookies = set_cookie_headers(active_login.headers());
     assert_session_cookie_policy(&active_set_cookies, false);
+    assert_setup_cookie_cleared(&active_set_cookies);
     let active_cookie_header = cookie_request_header(&active_set_cookies);
+
+    let phone_login = client
+        .post(format!("{base_url}/api/auth/login"))
+        .json(&json!({"email": phone, "password": "correct-password"}))
+        .send()
+        .await
+        .expect("phone alias login");
+    assert_eq!(phone_login.status().as_u16(), 200);
+    let phone_user: Value = phone_login
+        .json()
+        .await
+        .expect("read identity from phone login");
+    assert_eq!(phone_user["user"]["id"], active_user_id.to_string());
 
     let active_request = client
         .get(format!("{base_url}/protected"))
@@ -358,7 +409,35 @@ async fn session_lifecycle_is_enforced_end_to_end() {
         .await
         .expect("read rejected login body");
     assert!(!rejected_body.contains(PROVIDER_SECRET_BODY));
-    assert!(rejected_body.contains("Invalid email or password"));
+    assert!(rejected_body.contains("Invalid sign-in or password"));
+
+    let new_password = "MyNewTestPass123!";
+    let changed = client
+        .post(format!("{base_url}/api/auth/change-password"))
+        .header(
+            COOKIE,
+            format!("access_token={expired_access}; refresh_token=active-refresh"),
+        )
+        .json(&json!({"current_password":"correct-password","new_password":new_password}))
+        .send()
+        .await
+        .expect("change password with refreshed session");
+    assert_eq!(changed.status().as_u16(), 204);
+    assert_session_cookie_policy(&set_cookie_headers(changed.headers()), true);
+    let old_password = client
+        .post(format!("{base_url}/api/auth/login"))
+        .json(&json!({"email":phone,"password":"correct-password"}))
+        .send()
+        .await
+        .expect("try old password");
+    assert_eq!(old_password.status().as_u16(), 401);
+    let new_login = client
+        .post(format!("{base_url}/api/auth/login"))
+        .json(&json!({"email":active_email,"password":new_password}))
+        .send()
+        .await
+        .expect("sign in with new password");
+    assert_eq!(new_login.status().as_u16(), 200);
 
     let logout = client
         .post(format!("{base_url}/api/auth/logout"))
@@ -366,7 +445,9 @@ async fn session_lifecycle_is_enforced_end_to_end() {
         .await
         .expect("logout request");
     assert_eq!(logout.status().as_u16(), 200);
-    assert_session_cookie_policy(&set_cookie_headers(logout.headers()), true);
+    let logout_cookies = set_cookie_headers(logout.headers());
+    assert_session_cookie_policy(&logout_cookies, true);
+    assert_setup_cookie_cleared(&logout_cookies);
 
     std::env::remove_var("SUPABASE_JWT_ISSUER");
     application_task.abort();
@@ -390,8 +471,18 @@ fn cookie_request_header(set_cookies: &[String]) -> String {
 }
 
 fn assert_session_cookie_policy(set_cookies: &[String], removal: bool) {
-    assert_eq!(set_cookies.len(), 2, "expected access and refresh cookies");
-    for cookie in set_cookies {
+    let session_cookies: Vec<_> = set_cookies
+        .iter()
+        .filter(|cookie| {
+            cookie.starts_with("access_token=") || cookie.starts_with("refresh_token=")
+        })
+        .collect();
+    assert_eq!(
+        session_cookies.len(),
+        2,
+        "expected access and refresh cookies"
+    );
+    for cookie in session_cookies {
         let lower = cookie.to_ascii_lowercase();
         assert!(lower.contains("path=/"), "{cookie}");
         assert!(lower.contains("httponly"), "{cookie}");
@@ -401,4 +492,13 @@ fn assert_session_cookie_policy(set_cookies: &[String], removal: bool) {
             assert!(lower.contains("max-age=0"), "{cookie}");
         }
     }
+}
+
+fn assert_setup_cookie_cleared(cookies: &[String]) {
+    assert!(cookies.iter().any(|cookie| {
+        let lower = cookie.to_ascii_lowercase();
+        lower.starts_with("__secure-edu_first_login=")
+            && lower.contains("path=/api/auth/first-login")
+            && lower.contains("max-age=0")
+    }));
 }

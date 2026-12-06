@@ -4,6 +4,7 @@ use dioxus::prelude::*;
 
 // --- SHARED MODULES ---
 // (Compiled for Client AND Server)
+pub mod account_phone;
 pub mod ai_gateway_protocol;
 #[path = "services/ai_grading_contract.rs"]
 pub mod ai_grading_contract;
@@ -30,6 +31,8 @@ pub mod app_state;
 pub mod config;
 #[cfg(feature = "server")]
 pub mod error;
+#[cfg(feature = "server")]
+pub mod first_login;
 #[cfg(feature = "server")]
 pub mod handlers;
 #[cfg(feature = "server")]

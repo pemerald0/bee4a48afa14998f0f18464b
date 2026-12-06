@@ -206,32 +206,16 @@ mod tests {
     }
 
     #[test]
-    fn password_ui_does_not_collect_unverified_current_password() {
-        let source = production_source(include_str!(
-            "views/role_based/school_manager/settings/security.rs"
-        ));
+    fn account_settings_use_the_verified_password_route_and_actual_language_switcher() {
+        let source = production_source(include_str!("views/role_based/shared/account.rs"));
+        assert!(source.contains("/api/auth/change-password"));
+        assert!(source.contains("current_password"));
+        assert!(source.contains("new_password"));
         assert!(!source.contains("change_admin_password"));
-        assert!(!source.contains("current_password"));
-    }
-
-    #[test]
-    fn general_settings_language_options_match_runtime_locales() {
-        let source = include_str!("views/role_based/school_manager/settings/general.rs");
+        assert!(source.contains("set_browser_preference"));
         assert!(source.contains("Locale::all()"));
-        for unsupported in ["Español", "Français", "Deutsch", "العربية", "中文"] {
-            assert!(!source.contains(unsupported));
-        }
-    }
-
-    #[test]
-    fn notification_settings_do_not_advertise_unavailable_delivery_channels() {
-        let source = include_str!("views/role_based/school_manager/settings/notifications.rs");
-        assert!(source.contains("email_notifications: Some(false)"));
-        assert!(source.contains("push_notifications: Some(false)"));
-        assert!(source.contains("notify_report_generated: Some(false)"));
-        assert!(source.contains("email_digest_frequency: Some(\"never\".to_string())"));
-        assert!(!source.contains("email_notifications.set"));
-        assert!(!source.contains("push_notifications.set"));
+        assert!(!source.contains("email_notifications"));
+        assert!(!source.contains("push_notifications"));
     }
 
     #[test]

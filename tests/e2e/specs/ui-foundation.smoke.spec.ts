@@ -12,7 +12,7 @@ async function useEnglish(page: Page): Promise<void> {
 
 async function signIn(page: Page, email: string): Promise<void> {
   await page.goto('/');
-  await page.locator('input[type="email"]').fill(email);
+  await page.getByLabel(/^(Phone number or email|شماره موبایل یا ایمیل)(\s*\*)?$/i).fill(email);
   await page.locator('input[type="password"]').fill(PASSWORD);
   await page.getByRole('button', { name: /sign in|ورود/i }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
@@ -52,7 +52,7 @@ test('shared login fields, reveal control, recovery dialog and WCAG scan are acc
   await useEnglish(page);
   await page.goto('/');
 
-  const email = page.locator('input[type="email"]');
+  const email = page.getByLabel(/^(Phone number or email|شماره موبایل یا ایمیل)(\s*\*)?$/i);
   const password = page.locator('input[name="password"]');
   for (const input of [email, password]) {
     const id = await input.getAttribute('id');

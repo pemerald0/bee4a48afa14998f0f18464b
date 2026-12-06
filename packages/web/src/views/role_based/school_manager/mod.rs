@@ -6,7 +6,6 @@ pub mod knowledge_asset_management_v2;
 pub mod knowledge_upload;
 pub mod reports;
 pub mod requests;
-pub mod settings;
 pub mod user_creation;
 pub mod user_management;
 
@@ -14,5 +13,4 @@ pub use class_management::*;
 pub use dashboard::{SchoolManagerDashboard, SchoolManagerOverviewSection};
 pub use knowledge_asset_management_v2::ManagerKnowledgeUploadSection;
 pub use reports::*;
-pub use settings::*;
 pub use user_management::*;

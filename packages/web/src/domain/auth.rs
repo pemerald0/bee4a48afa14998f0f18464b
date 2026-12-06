@@ -23,7 +23,9 @@ pub struct AuthService;
 
 impl AuthService {
     pub fn validate_credentials(credentials: &AuthCredentials) -> Result<(), AuthError> {
-        if credentials.email.is_empty() || !credentials.email.contains('@') {
+        let identifier = credentials.email.trim();
+        let is_phone = api::account_phone::normalize_phone_number(identifier).is_some();
+        if !identifier.contains('@') && !is_phone {
             return Err(AuthError::InvalidEmail);
         }
         if credentials.password.len() < 8 {
@@ -190,11 +192,30 @@ mod tests {
         };
         assert!(AuthService::validate_credentials(&valid).is_ok());
 
+        for identifier in ["+۱ (۲۰۲) ۵۵۵-۰۱۰۰", "۰۹۱۲۳۴۵۶۷۸۹"] {
+            let phone = AuthCredentials {
+                email: identifier.to_string(),
+                password: valid.password.clone(),
+            };
+            assert!(AuthService::validate_credentials(&phone).is_ok());
+        }
+
         let invalid = AuthCredentials {
             email: "invalid-email".to_string(),
+            password: valid.password.clone(),
+        };
+        assert!(matches!(
+            AuthService::validate_credentials(&invalid),
+            Err(AuthError::InvalidEmail)
+        ));
+        let weak = AuthCredentials {
+            email: valid.email,
             password: "short".to_string(),
         };
-        assert!(AuthService::validate_credentials(&invalid).is_err());
+        assert!(matches!(
+            AuthService::validate_credentials(&weak),
+            Err(AuthError::PasswordTooShort)
+        ));
     }
 
     #[test]

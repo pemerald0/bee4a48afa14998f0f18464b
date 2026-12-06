@@ -14,7 +14,7 @@ const MANAGER = { email: 'e2e-manager-a@example.test', password: 'e2e-password' 
 
 async function signIn(page: Page, email: string, password: string): Promise<void> {
   await page.goto('/');
-  await page.locator('input[type="email"]').fill(email);
+  await page.getByLabel(/^(Phone number or email|شماره موبایل یا ایمیل)(\s*\*)?$/i).fill(email);
   await page.locator('input[type="password"]').fill(password);
   await page.getByRole('button', { name: /sign in|ورود/i }).click();
 }
@@ -54,22 +54,22 @@ test('production response enforces the offline CSP boundary @smoke @auth', async
 test('unauthenticated dashboard access returns to the canonical login route @smoke @auth', async ({ page }) => {
   await page.goto('/dashboard');
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.locator('input[type="email"]')).toBeVisible();
+  await expect(page.getByLabel(/^(Phone number or email|شماره موبایل یا ایمیل)(\s*\*)?$/i)).toBeVisible();
 });
 
 test('manager can sign in, lands on dashboard, and UI logout terminates the session @smoke @auth', async ({ page }) => {
   await signIn(page, MANAGER.email, MANAGER.password);
 
   await expect(page).toHaveURL(/\/dashboard$/);
-  await expect(page.locator('body')).not.toContainText(/invalid email or password/i);
+  await expect(page.locator('body')).not.toContainText(/invalid phone, email, or password/i);
 
   await page.getByRole('button', { name: /sign out|خروج/i }).click();
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.locator('input[type="email"]')).toBeVisible();
+  await expect(page.getByLabel(/^(Phone number or email|شماره موبایل یا ایمیل)(\s*\*)?$/i)).toBeVisible();
 
   await page.goto('/dashboard');
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.locator('input[type="email"]')).toBeVisible();
+  await expect(page.getByLabel(/^(Phone number or email|شماره موبایل یا ایمیل)(\s*\*)?$/i)).toBeVisible();
 });
 
 test('inactive account cannot authenticate @smoke @auth', async ({ page }) => {

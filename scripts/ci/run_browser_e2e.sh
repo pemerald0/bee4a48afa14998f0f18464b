@@ -128,7 +128,15 @@ fi
 node tests/e2e/fixtures/mock-idp.mjs &
 MOCK_IDP_PID=$!
 SERVER_PID=""
+ACCOUNT_TLS_PID=""
+ACCOUNT_TLS_DIR=""
 cleanup() {
+  if [[ -n "${ACCOUNT_TLS_PID}" ]]; then
+    kill "${ACCOUNT_TLS_PID}" 2>/dev/null || true
+  fi
+  if [[ -n "${ACCOUNT_TLS_DIR}" ]]; then
+    rm -rf -- "${ACCOUNT_TLS_DIR}"
+  fi
   if [[ -n "${PDF_PROVIDER_PID}" ]]; then
     kill "${PDF_PROVIDER_PID}" 2>/dev/null || true
   fi
@@ -244,6 +252,28 @@ if [[ "${ready}" != "true" ]]; then
   echo "production-like server did not become ready" >&2
   exit 1
 fi
+
+# Secure-cookie journeys use TLS even though the real release server has a
+# loopback HTTP upstream, just as it does behind the production TLS proxy.
+ACCOUNT_TLS_DIR="$(mktemp -d)"
+openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 \
+  -keyout "${ACCOUNT_TLS_DIR}/loopback.key" -out "${ACCOUNT_TLS_DIR}/loopback.crt" \
+  -subj '/CN=127.0.0.1' -addext 'subjectAltName=IP:127.0.0.1' >/dev/null 2>&1
+export E2E_ACCOUNT_HTTPS_ORIGIN="https://127.0.0.1:8443"
+node tests/e2e/fixtures/account-https-loopback.mjs \
+  "${ACCOUNT_TLS_DIR}/loopback.key" "${ACCOUNT_TLS_DIR}/loopback.crt" &
+ACCOUNT_TLS_PID=$!
+tls_ready=false
+for _ in $(seq 1 20); do
+  if curl --fail --silent --noproxy '*' --cacert "${ACCOUNT_TLS_DIR}/loopback.crt" \
+    "${E2E_ACCOUNT_HTTPS_ORIGIN}/healthz" >/dev/null 2>&1; then
+    tls_ready=true
+    break
+  fi
+  sleep 1
+done
+[[ "${tls_ready}" == "true" ]] || { echo 'loopback HTTPS browser fixture unavailable' >&2; exit 1; }
+export E2E_ALLOWED_ORIGINS="${E2E_ALLOWED_ORIGINS},${E2E_ACCOUNT_HTTPS_ORIGIN}"
 
 cd "${ROOT}/tests/e2e"
 npx playwright test --grep "${E2E_GREP}"

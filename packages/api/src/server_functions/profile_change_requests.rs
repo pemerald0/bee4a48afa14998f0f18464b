@@ -1,209 +1,199 @@
-use crate::domain::{PcrStatus, ProfileChangeRequestId, SchoolId, UserId};
-use crate::models::{
-    CreateProfileChangeRequestRequest, DecideProfileChangeRequestRequest,
-    ProfileChangeRequestResponse,
-};
+use crate::domain::PcrStatus;
+use crate::models::ProfileChangeRequestResponse;
 use dioxus::prelude::*;
-
-const MAX_PROFILE_DIFF_BYTES: usize = 16_384;
-const MAX_PROFILE_NAME_BYTES: usize = 200;
-const MAX_PROFILE_EMAIL_BYTES: usize = 320;
+use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "server")]
-use crate::app_state::extract_server_state;
+use crate::rls_context::AuthorizedPool;
 #[cfg(feature = "server")]
-use crate::dioxus_fullstack::extract;
-#[cfg(feature = "server")]
-use crate::models::UpdateUserRequest;
-#[cfg(feature = "server")]
-use crate::repositories::profile_change_request_repository::ProfileChangeRequestRepository;
-#[cfg(feature = "server")]
-use crate::repositories::traits::UserRepository as UserRepositoryTrait;
-#[cfg(feature = "server")]
-use crate::repositories::user_repository::UserRepository;
-#[cfg(feature = "server")]
-use axum::Extension;
+use std::sync::Arc;
 #[cfg(feature = "server")]
 use uuid::Uuid;
 
-#[cfg(feature = "server")]
-#[derive(Debug, Clone, Copy)]
-struct CurrentActor {
-    user_id: UserId,
-    school_id: SchoolId,
-    is_school_manager: bool,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnProfile {
+    pub name: String,
+    pub email: String,
+    pub phone: Option<String>,
+    pub can_request_change: bool,
 }
 
 #[cfg(feature = "server")]
-async fn current_actor() -> Result<CurrentActor, ServerFnError> {
-    let Extension(session): Extension<crate::domain::UserInfo> = extract()
-        .await
-        .map_err(|_| ServerFnError::new("Unauthorized: no active session"))?;
-    let user_id: UserId = Uuid::parse_str(&session.id)
-        .map_err(|_| ServerFnError::new("Unauthorized"))?
-        .into();
-    let state = extract_server_state()?;
-    let user = UserRepository::new(state.services.pool.clone())
-        .find_with_role_by_id(user_id)
-        .await
-        .map_err(|_| ServerFnError::new("Unauthorized"))?;
-    if !user.is_active || user.role_name.to_string() != session.role {
-        return Err(ServerFnError::new("Unauthorized"));
-    }
-    Ok(CurrentActor {
-        user_id,
-        school_id: user.school_id,
-        is_school_manager: user.role_name.to_string() == "SchoolManager",
-    })
+async fn actor() -> Result<(Uuid, String, Arc<AuthorizedPool>), ServerFnError> {
+    let (session, pool) =
+        crate::server_functions::rls_helpers::extract_user_with_full_rls().await?;
+    let id = Uuid::parse_str(&session.id).map_err(|_| ServerFnError::new("Unauthorized"))?;
+    Ok((id, session.role, pool))
 }
 
 #[cfg(feature = "server")]
-fn validate_profile_diff(payload: &serde_json::Value) -> Result<(), ServerFnError> {
-    let encoded = serde_json::to_vec(payload)
-        .map_err(|_| ServerFnError::new("Invalid profile change payload"))?;
-    if encoded.len() > MAX_PROFILE_DIFF_BYTES {
-        return Err(ServerFnError::new("Profile change payload is too large"));
-    }
-    let object = payload
-        .as_object()
-        .ok_or_else(|| ServerFnError::new("Profile change payload must be an object"))?;
-    if object.is_empty()
-        || object
-            .keys()
-            .any(|key| !matches!(key.as_str(), "name" | "email"))
-    {
-        return Err(ServerFnError::new(
-            "Profile change may modify only name or email",
-        ));
-    }
-    if let Some(name) = object.get("name") {
-        let name = name
-            .as_str()
-            .ok_or_else(|| ServerFnError::new("Profile name must be text"))?
-            .trim();
-        if name.is_empty() || name.len() > MAX_PROFILE_NAME_BYTES {
-            return Err(ServerFnError::new("Profile name is invalid"));
+fn profile_error(error: sqlx::Error) -> ServerFnError {
+    let code = error.as_database_error().and_then(|err| err.code());
+    let message = match code.as_deref() {
+        Some("22023") => "Enter valid changed profile information.",
+        Some("23505") => "That email or phone number is unavailable.",
+        Some("40001") => {
+            "The profile changed after this request. Reject it and ask the user to resubmit."
         }
-    }
-    if let Some(email) = object.get("email") {
-        let email = email
-            .as_str()
-            .ok_or_else(|| ServerFnError::new("Profile email must be text"))?
-            .trim();
-        if email.is_empty() || email.len() > MAX_PROFILE_EMAIL_BYTES || !email.contains('@') {
-            return Err(ServerFnError::new("Profile email is invalid"));
-        }
-    }
-    Ok(())
-}
-
-#[cfg(feature = "server")]
-async fn response_for_request(
-    request: crate::models::ProfileChangeRequest,
-    user_repo: &UserRepository,
-) -> Result<ProfileChangeRequestResponse, ServerFnError> {
-    let target = user_repo
-        .find_by_id(request.user_id)
-        .await
-        .map_err(|_| ServerFnError::new("Target user not found"))?
-        .ok_or_else(|| ServerFnError::new("Target user not found"))?;
-    let requester = user_repo
-        .find_by_id(request.requested_by)
-        .await
-        .map_err(|_| ServerFnError::new("Requester not found"))?
-        .ok_or_else(|| ServerFnError::new("Requester not found"))?;
-    let decided_by = match request.decided_by {
-        Some(decider_id) => {
-            let decider = user_repo
-                .find_by_id(decider_id)
-                .await
-                .map_err(|_| ServerFnError::new("Decider not found"))?
-                .ok_or_else(|| ServerFnError::new("Decider not found"))?;
-            Some(crate::models::profile_change_request::UserInfo {
-                id: decider.id,
-                name: decider.name,
-                email: decider.email,
-            })
-        }
-        None => None,
+        Some("42501") => "An active approver in your school is required.",
+        _ => "Profile changes are temporarily unavailable.",
     };
-
-    Ok(ProfileChangeRequestResponse {
-        id: request.id,
-        user: crate::models::profile_change_request::UserInfo {
-            id: target.id,
-            name: target.name,
-            email: target.email,
-        },
-        payload_diff: request.payload_diff,
-        requested_by: crate::models::profile_change_request::UserInfo {
-            id: requester.id,
-            name: requester.name,
-            email: requester.email,
-        },
-        status: request.status,
-        decided_by,
-        decided_at: request.decided_at,
-        created_at: request.created_at,
-    })
+    tracing::warn!(sqlstate = ?code, "profile change operation declined");
+    ServerFnError::new(message)
 }
 
-/// Request a change to the authenticated user's own profile.
+#[cfg(feature = "server")]
+fn normalized_profile_diff(value: serde_json::Value) -> Result<serde_json::Value, ServerFnError> {
+    let error = || ServerFnError::new("Enter a valid name, email or phone number.");
+    if serde_json::to_vec(&value).map_err(|_| error())?.len() > 16_384 {
+        return Err(error());
+    }
+    let fields = value
+        .as_object()
+        .filter(|fields| !fields.is_empty())
+        .ok_or_else(error)?;
+    let mut normalized = serde_json::Map::new();
+    for (key, value) in fields {
+        let normalized_value = match key.as_str() {
+            "name" => {
+                let name = value
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|name| {
+                        !name.is_empty() && name.len() <= 200 && !name.chars().any(char::is_control)
+                    })
+                    .ok_or_else(error)?;
+                serde_json::Value::String(name.to_string())
+            }
+            "email" => {
+                use validator::ValidateEmail;
+                let email = value
+                    .as_str()
+                    .map(str::trim)
+                    .map(str::to_ascii_lowercase)
+                    .filter(|email| {
+                        email.len() <= 320 && email.is_ascii() && email.validate_email()
+                    })
+                    .ok_or_else(error)?;
+                serde_json::Value::String(email)
+            }
+            "phone_number" => {
+                if value.is_null() {
+                    serde_json::Value::Null
+                } else {
+                    let phone = value
+                        .as_str()
+                        .and_then(crate::account_phone::normalize_phone_number)
+                        .ok_or_else(error)?;
+                    serde_json::Value::String(phone)
+                }
+            }
+            _ => return Err(error()),
+        };
+        normalized.insert(key.to_string(), normalized_value);
+    }
+    Ok(serde_json::Value::Object(normalized))
+}
+
+#[cfg(feature = "server")]
+async fn profile_rows(
+    pool: &AuthorizedPool,
+    inbox: bool,
+    id: Option<Uuid>,
+) -> Result<Vec<ProfileChangeRequestResponse>, ServerFnError> {
+    let rows = sqlx::query_scalar::<_, serde_json::Value>(
+        "SELECT * FROM public.list_scoped_profile_changes($1, $2)",
+    )
+    .bind(inbox)
+    .bind(id)
+    .fetch_all(pool)
+    .await
+    .map_err(profile_error)?;
+    rows.into_iter()
+        .map(|value| {
+            serde_json::from_value(value)
+                .map_err(|_| ServerFnError::new("Profile changes are temporarily unavailable."))
+        })
+        .collect()
+}
+
+#[server(endpoint = "profile/get_my_profile")]
+pub async fn get_my_profile() -> Result<OwnProfile, ServerFnError> {
+    #[cfg(feature = "server")]
+    {
+        let (id, _, pool) = actor().await?;
+        let (name, email, phone, can_request_change) = sqlx::query_as::<_, (String, String, Option<String>, bool)>(
+            "SELECT name, email, phone_number, public.profile_request_approval_role() IS NOT NULL FROM public.users WHERE id=$1 AND is_active",
+        )
+        .bind(id).fetch_one(&*pool).await.map_err(profile_error)?;
+        Ok(OwnProfile {
+            name,
+            email,
+            phone,
+            can_request_change,
+        })
+    }
+    #[cfg(not(feature = "server"))]
+    Err(ServerFnError::new("Server-only function"))
+}
+
+#[server(endpoint = "profile/get_my_change_requests")]
+pub async fn get_my_profile_change_requests(
+) -> Result<Vec<ProfileChangeRequestResponse>, ServerFnError> {
+    #[cfg(feature = "server")]
+    {
+        let (_, _, pool) = actor().await?;
+        profile_rows(&pool, false, None).await
+    }
+    #[cfg(not(feature = "server"))]
+    Err(ServerFnError::new("Server-only function"))
+}
+
 #[server(endpoint = "profile/request_change")]
 pub async fn request_profile_change(
     payload_diff: serde_json::Value,
 ) -> Result<ProfileChangeRequestResponse, ServerFnError> {
     #[cfg(feature = "server")]
     {
-        validate_profile_diff(&payload_diff)?;
-        let actor = current_actor().await?;
-        let state = extract_server_state()?;
-        let repository = ProfileChangeRequestRepository::new(state.services.pool.clone());
-        let request = repository
-            .create(
-                actor.user_id,
-                CreateProfileChangeRequestRequest {
-                    user_id: actor.user_id,
-                    payload_diff,
-                },
-            )
+        let (_, role, pool) = actor().await?;
+        if !matches!(
+            role.as_str(),
+            "Parent" | "Student" | "Teacher" | "SchoolManager"
+        ) {
+            return Err(ServerFnError::new(
+                "An active approver in your school is required.",
+            ));
+        }
+        let payload = normalized_profile_diff(payload_diff)?;
+        let id = sqlx::query_scalar::<_, Uuid>("SELECT public.submit_scoped_profile_change($1)")
+            .bind(payload)
+            .fetch_one(&*pool)
             .await
-            .map_err(|error| ServerFnError::new(format!("Failed to create request: {error}")))?;
-        response_for_request(request, &UserRepository::new(state.services.pool.clone())).await
+            .map_err(profile_error)?;
+        profile_rows(&pool, false, Some(id))
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| ServerFnError::new("Profile change result is unavailable."))
     }
-
     #[cfg(not(feature = "server"))]
     Err(ServerFnError::new("Server-only function"))
 }
 
-/// Get bounded pending requests whose target user belongs to this manager's school.
 #[server(endpoint = "profile/get_pending_requests")]
 pub async fn get_pending_requests() -> Result<Vec<ProfileChangeRequestResponse>, ServerFnError> {
     #[cfg(feature = "server")]
     {
-        let actor = current_actor().await?;
-        if !actor.is_school_manager {
-            return Err(ServerFnError::new("Forbidden: SchoolManager role required"));
+        let (_, role, pool) = actor().await?;
+        if !matches!(role.as_str(), "SchoolManager" | "PlatformAdmin") {
+            return Err(ServerFnError::new("You cannot review profile changes."));
         }
-        let state = extract_server_state()?;
-        let repository = ProfileChangeRequestRepository::new(state.services.pool.clone());
-        let requests = repository
-            .list_for_school_by_status(actor.school_id, PcrStatus::Pending, 100, 0)
-            .await
-            .map_err(|error| ServerFnError::new(format!("Failed to fetch requests: {error}")))?;
-        let user_repo = UserRepository::new(state.services.pool.clone());
-        let mut response = Vec::with_capacity(requests.len());
-        for request in requests {
-            response.push(response_for_request(request, &user_repo).await?);
-        }
-        Ok(response)
+        profile_rows(&pool, true, None).await
     }
-
     #[cfg(not(feature = "server"))]
     Err(ServerFnError::new("Server-only function"))
 }
 
-/// Approve or reject one request in the manager's own school.
 #[server(endpoint = "profile/decide_change")]
 pub async fn decide_profile_change(
     request_id: String,
@@ -213,70 +203,49 @@ pub async fn decide_profile_change(
     #[cfg(feature = "server")]
     {
         if status == PcrStatus::Pending {
-            return Err(ServerFnError::new("Decision must approve or reject"));
+            return Err(ServerFnError::new("Decision must approve or reject."));
         }
-        let actor = current_actor().await?;
-        if !actor.is_school_manager {
-            return Err(ServerFnError::new("Forbidden: SchoolManager role required"));
+        let (_, role, pool) = actor().await?;
+        if !matches!(role.as_str(), "SchoolManager" | "PlatformAdmin") {
+            return Err(ServerFnError::new("You cannot review profile changes."));
         }
-
-        let request_id: ProfileChangeRequestId = Uuid::parse_str(&request_id)
-            .map_err(|_| ServerFnError::new("Invalid request ID"))?
-            .into();
-        let state = extract_server_state()?;
-        let repository = ProfileChangeRequestRepository::new(state.services.pool.clone());
-        let request = repository
-            .find_for_school(request_id, actor.school_id)
-            .await
-            .map_err(|_| ServerFnError::new("Request not found"))?;
-        validate_profile_diff(&request.payload_diff)?;
-
-        repository
-            .decide_for_school(
-                request_id,
-                actor.user_id,
-                actor.school_id,
-                DecideProfileChangeRequestRequest { status },
-            )
-            .await
-            .map_err(|_| ServerFnError::new("Request not found"))?;
-
-        if status == PcrStatus::Approved {
-            let payload = request.payload_diff;
-            let update = UpdateUserRequest {
-                name: payload
-                    .get("name")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_string),
-                email: payload
-                    .get("email")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_string),
-                role_id: None,
-                is_active: None,
-                metadata: None,
-            };
-            UserRepository::new(state.services.pool.clone())
-                .update_internal(request.user_id, update)
+        let id =
+            Uuid::parse_str(&request_id).map_err(|_| ServerFnError::new("Invalid request ID."))?;
+        let changed =
+            sqlx::query_scalar::<_, bool>("SELECT public.decide_scoped_profile_change($1, $2, $3)")
+                .bind(id)
+                .bind(status)
+                .bind(_rejection_reason.map(|reason| reason.trim().to_string()))
+                .fetch_one(&*pool)
                 .await
-                .map_err(|error| {
-                    ServerFnError::new(format!("Failed to apply profile change: {error}"))
-                })?;
+                .map_err(profile_error)?;
+        if !changed {
+            return Err(ServerFnError::new(
+                "This request is not available for decision.",
+            ));
         }
-
         Ok(())
     }
-
     #[cfg(not(feature = "server"))]
     Err(ServerFnError::new("Server-only function"))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "server"))]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
-    fn profile_diff_rejects_privileged_object_properties() {
+    fn profile_diff_only_accepts_normalized_public_contact_fields() {
+        let result = normalized_profile_diff(json!({"name":" Student ","email":" PERSON@EXAMPLE.TEST ","phone_number":"۰۹۱۲۳۴۵۶۷۸۹"})).unwrap();
+        assert_eq!(
+            result,
+            json!({"name":"Student","email":"person@example.test","phone_number":"+989123456789"})
+        );
+        assert_eq!(
+            normalized_profile_diff(json!({"phone_number": null})).unwrap(),
+            json!({"phone_number":null})
+        );
         for forbidden in [
             "role_id",
             "school_id",
@@ -284,17 +253,9 @@ mod tests {
             "metadata",
             "status",
             "decided_by",
+            "password",
         ] {
-            let mut payload = serde_json::Map::new();
-            payload.insert(
-                forbidden.to_string(),
-                serde_json::Value::String("attacker-controlled".to_string()),
-            );
-            #[cfg(feature = "server")]
-            assert!(
-                validate_profile_diff(&serde_json::Value::Object(payload)).is_err(),
-                "accepted {forbidden}"
-            );
+            assert!(normalized_profile_diff(json!({(forbidden): "not allowed"})).is_err());
         }
     }
 }

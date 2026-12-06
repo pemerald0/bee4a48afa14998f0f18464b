@@ -14,7 +14,7 @@ const TABLET_VIEWPORT = { width: 1024, height: 768 };
 async function signIn(page: Page, locale: 'en' | 'fa' = 'en'): Promise<void> {
   await page.addInitScript((value) => localStorage.setItem('edutalent_locale', value), locale);
   await page.goto('/');
-  await page.locator('input[type="email"]').fill(MANAGER_EMAIL);
+  await page.getByLabel(/^(Phone number or email|شماره موبایل یا ایمیل)(\s*\*)?$/i).fill(MANAGER_EMAIL);
   await page.locator('input[type="password"]').fill(FIXTURE_PASSWORD);
   await page.getByRole('button', { name: /sign in|ورود/i }).click();
   await expect(page).toHaveURL(/\/dashboard$/);

@@ -322,7 +322,14 @@ fn direct_browser_routes_are_manifested_and_policy_runs_after_session_resolution
         .filter(|row| row.kind == "route")
         .map(|row| row.endpoint.as_str())
         .collect::<BTreeSet<_>>();
-    for required in ["/healthz", "/readyz", "/api/auth/login", "/api/auth/logout"] {
+    for required in [
+        "/healthz",
+        "/readyz",
+        "/api/auth/login",
+        "/api/auth/logout",
+        "/api/auth/first-login",
+        "/api/auth/change-password",
+    ] {
         assert!(
             routes.contains(required),
             "missing direct route policy for {required}"
@@ -336,7 +343,14 @@ fn direct_browser_routes_are_manifested_and_policy_runs_after_session_resolution
             .join("web/src/main.rs"),
     )
     .expect("read web main");
-    for route in ["/healthz", "/readyz", "/api/auth/login", "/api/auth/logout"] {
+    for route in [
+        "/healthz",
+        "/readyz",
+        "/api/auth/login",
+        "/api/auth/logout",
+        "/api/auth/first-login",
+        "/api/auth/change-password",
+    ] {
         assert!(
             web_main.contains(route),
             "manifested route is not registered: {route}"

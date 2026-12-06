@@ -6,6 +6,15 @@ import { test, expect, type Page } from '@playwright/test';
 import { enforceOfflineAllowlist, assertNoUnexpectedOrigins } from '../fixtures/network-policy';
 import { watchConsole, assertNoConsoleErrors } from '../fixtures/console-guard';
 
+// Real secure-cookie journeys use the runner's loopback-only HTTPS listener.
+const accountTestOrigin = process.env.E2E_ACCOUNT_HTTPS_ORIGIN;
+if (accountTestOrigin) {
+  if (accountTestOrigin !== 'https://127.0.0.1:8443') {
+    throw new Error('Account browser evidence requires the isolated HTTPS origin');
+  }
+  test.use({ baseURL: accountTestOrigin, ignoreHTTPSErrors: true });
+}
+
 const FIXTURE_PASSWORD = 'e2e-password';
 const MANAGER_EMAIL = 'e2e-manager-a@example.test';
 const TEACHER_EMAIL = 'e2e-teacher-a@example.test';
@@ -33,12 +42,22 @@ async function signIn(page: Page, email: string, password = FIXTURE_PASSWORD, co
     await expect(page.getByRole('heading', { name: 'Set your password' })).toBeVisible();
     await page.locator('input[name="first-login-password"]').fill(permanentPassword);
     await page.locator('input[name="first-login-password-confirmation"]').fill(permanentPassword);
-    await page.getByRole('button', { name: 'Save password', exact: true }).click();
+    await saveFirstPassword(page);
     await page.locator('input[name="email"]').fill(email);
     await page.locator('input[name="password"]').fill(permanentPassword);
-    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('button', { name: 'Sign In', exact: true }).click();
   }
   await expect(page).toHaveURL(/\/dashboard$/);
+}
+
+async function saveFirstPassword(page: Page): Promise<void> {
+  const [response] = await Promise.all([
+    page.waitForResponse(res =>
+      new URL(res.url()).pathname === '/api/auth/first-login' && res.request().method() === 'POST',
+      { timeout: 10_000 }),
+    page.getByRole('button', { name: 'Save password', exact: true }).click(),
+  ]);
+  expect(response.status(), 'setup must save the selected password').toBe(204);
 }
 
 async function endSession(page: Page): Promise<void> {
@@ -334,7 +353,7 @@ test('manager can replace a lost credential and first login must set a password 
   expect(revoked.status()).toBe(401);
   await page.locator('input[name="email"]').fill(email);
   await page.locator('input[name="password"]').fill(setupSecret);
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign In', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Set your password', exact: true })).toBeVisible();
   const cookies = await page.context().cookies();
   expect(cookies.map(cookie => cookie.name)).not.toContain('access_token');
@@ -351,7 +370,7 @@ test('manager can replace a lost credential and first login must set a password 
   const password = 'E2eFirstLogin!Permanent42';
   await page.locator('input[name="first-login-password"]').fill(password);
   await page.locator('input[name="first-login-password-confirmation"]').fill(password);
-  await page.getByRole('button', { name: 'Save password', exact: true }).click();
+  await saveFirstPassword(page);
   await expect(page.locator('input[name="email"]')).toBeVisible();
   expect((await page.request.post('/api/auth/first-login', { data: { new_password: password } })).status()).toBe(401);
   expect((await page.request.post('/api/auth/login', { data: { email, password: setupSecret } })).status()).toBe(401);

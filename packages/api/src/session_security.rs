@@ -153,6 +153,7 @@ pub async fn resolve_active_session(
         JOIN roles r ON r.id = u.role_id
         WHERE u.id = $1
           AND u.is_active = TRUE
+          AND NOT public.first_login_pending(u.id)
         "#,
     )
     .bind(user_uuid)

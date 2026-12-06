@@ -1,7 +1,9 @@
 use crate::application::{AppAuthService, AuthHooks};
+use crate::components::first_login::{has_pending_setup, FirstLoginForm};
 use crate::domain::{AuthCredentials, AuthResult};
 use crate::i18n::{use_locale, LanguageSwitcher};
-use crate::ui::{Button, ButtonSize, Dialog, EmailField, FeedbackTone, InlineAlert, PasswordField};
+use crate::infrastructure::auth_provider::AuthState;
+use crate::ui::{Button, ButtonSize, Dialog, FeedbackTone, InlineAlert, PasswordField, TextField};
 use crate::Route;
 use dioxus::prelude::*;
 
@@ -19,33 +21,42 @@ pub fn LoginPage() -> Element {
     // are mounted, or hydration can replace browser-entered credentials.
     let mut client_ready = use_signal(|| false);
     let mut show_forgot_dialog = use_signal(|| false);
+    let mut setup_required = use_signal(|| false);
+    let mut setup_complete = use_signal(|| false);
     let nav = use_navigator();
     let locale = use_locale();
 
     let is_authenticated = AuthHooks::use_is_authenticated();
-    use_effect(move || client_ready.set(true));
     use_effect(move || {
-        if is_authenticated {
+        spawn(async move {
+            if has_pending_setup().await {
+                AuthState::clear_user();
+                setup_required.set(true);
+            }
+            client_ready.set(true);
+        });
+    });
+    use_effect(move || {
+        if is_authenticated && !setup_required() {
             nav.replace(Route::DashboardRoute {});
         }
     });
 
     let t_welcome_back = locale.t("auth.welcome_back");
     let t_login_subtitle = locale.t("auth.login_subtitle");
-    let t_email_label = locale.t("auth.email");
+    let t_email_label = locale.t("auth.sign_in_identifier");
     let t_password_label = locale.t("auth.password");
     let t_forgot_password = locale.t("auth.forgot_password");
     let t_sign_in = locale.t("auth.sign_in");
     let t_signing_in = locale.t("auth.signing_in");
     let t_protected_by = locale.t("auth.protected_by");
-    let t_invalid_credentials = locale.t("auth.invalid_credentials");
-    let t_email_required = locale.t("auth.email_required");
-    let t_email_invalid = locale.t("auth.email_invalid");
+    let t_invalid_credentials = locale.t("auth.invalid_sign_in");
+    let t_email_required = locale.t("auth.sign_in_identifier_required");
+    let t_email_invalid = locale.t("auth.sign_in_identifier_invalid");
     let t_password_required = locale.t("auth.password_required");
     let t_account_inactive = locale.t("auth.account_inactive");
     let t_account_locked = locale.t("auth.account_locked");
     let t_email_not_confirmed = locale.t("auth.email_not_confirmed");
-    let t_account_requires_admin = locale.t("auth.account_requires_admin");
     let t_service_unavailable = locale.t("auth.service_unavailable");
 
     rsx! {
@@ -75,9 +86,24 @@ pub fn LoginPage() -> Element {
                 }
 
                 div { class: "et-auth-form-wrap",
+                    if setup_required() {
+                        FirstLoginForm {
+                            on_complete: move |_| {
+                                password.set(String::new());
+                                setup_required.set(false);
+                                setup_complete.set(true);
+                            },
+                            on_cancel: move |_| {
+                                password.set(String::new());
+                                setup_required.set(false);
+                            },
+                        }
+                    } else {
                     h1 { class: "et-auth-title", "{t_welcome_back}" }
                     p { class: "et-auth-subtitle", "{t_login_subtitle}" }
-
+                    if setup_complete() {
+                        p { role: "status", class: "et-auth-subtitle", {locale.t("auth.first_login_saved")} }
+                    }
                     form {
                         class: "et-auth-form",
                         action: "/api/auth/login",
@@ -101,7 +127,8 @@ pub fn LoginPage() -> Element {
                             if email_value.is_empty() {
                                 email_error.set(Some(t_email_required.clone()));
                                 invalid = true;
-                            } else if !email_value.contains('@') {
+                             } else if !email_value.contains('@')
+                                && api::account_phone::normalize_phone_number(&email_value).is_none() {
                                 email_error.set(Some(t_email_invalid.clone()));
                                 invalid = true;
                             }
@@ -120,7 +147,6 @@ pub fn LoginPage() -> Element {
                             let account_inactive = t_account_inactive.clone();
                             let account_locked = t_account_locked.clone();
                             let email_not_confirmed = t_email_not_confirmed.clone();
-                            let account_requires_admin = t_account_requires_admin.clone();
                             let service_unavailable = t_service_unavailable.clone();
 
                             spawn(async move {
@@ -151,8 +177,11 @@ pub fn LoginPage() -> Element {
                                         form_error.set(Some(email_not_confirmed));
                                     }
                                     AuthResult::TemporaryPassword(_) => {
+                                        setup_complete.set(false);
+                                        AuthState::clear_user();
+                                        password.set(String::new());
+                                        setup_required.set(true);
                                         is_loading.set(false);
-                                        form_error.set(Some(account_requires_admin));
                                     }
                                     AuthResult::ServerError(_) => {
                                         is_loading.set(false);
@@ -162,12 +191,13 @@ pub fn LoginPage() -> Element {
                             });
                         },
 
-                        EmailField {
+                        TextField {
                             label: t_email_label,
                             value: email(),
                             name: "email".to_string(),
-                            autocomplete: "email".to_string(),
-                            placeholder: "you@example.com".to_string(),
+                            input_type: "text".to_string(),
+                            autocomplete: "username".to_string(),
+                            placeholder: locale.t("auth.sign_in_identifier_placeholder"),
                             required: true,
                             disabled: !client_ready() || is_loading(),
                             error: email_error(),
@@ -221,6 +251,7 @@ pub fn LoginPage() -> Element {
                         }
                     }
 
+                    }
                     div { class: "et-auth-footer", "{t_protected_by}" }
                 }
             }

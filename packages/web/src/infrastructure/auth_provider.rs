@@ -53,6 +53,11 @@ impl AuthProvider {
             }
         };
 
+        if response.status() == 202 {
+            AuthState::clear_user();
+            return AuthResult::TemporaryPassword(String::new());
+        }
+
         if !response.ok() {
             let status = response.status();
             let error_text = response

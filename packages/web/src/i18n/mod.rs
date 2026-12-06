@@ -6,6 +6,7 @@
 //! - Locale-specific grading (20-based for Farsi, 100-based for English)
 //! - Type-safe translation keys
 
+mod account_translations;
 mod assignment_status;
 mod date_presentation;
 pub mod grading;
@@ -21,6 +22,7 @@ mod teacher_dashboard_translations;
 pub mod translations;
 mod ui_translations;
 
+pub(crate) use account_translations::account_translation;
 pub use assignment_status::assignment_status_label;
 pub use date_presentation::{
     format_product_date, format_product_date_text, format_product_datetime_text,

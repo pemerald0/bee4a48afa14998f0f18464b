@@ -325,6 +325,7 @@ mod tests {
         for path in [
             "/api/get_reports",
             "/api/change_admin_password",
+            "/api/update_admin_profile",
             "/api/manager/knowledge-submissions",
             "/api/schools/update",
             "/api/schools/delete",

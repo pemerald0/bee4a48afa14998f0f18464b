@@ -29,6 +29,8 @@ static REFRESH_RATE_LIMITER: Lazy<AuthRateLimiter> = Lazy::new(AuthRateLimiter::
 
 const LOGIN_PATH: &str = "/api/auth/login";
 const LOGOUT_PATH: &str = "/api/auth/logout";
+const FIRST_LOGIN_PATH: &str = "/api/auth/first-login";
+const CHANGE_PASSWORD_PATH: &str = "/api/auth/change-password";
 const STUDENT_SUBMISSION_PATH: &str = "/api/submissions/submit";
 const STUDENT_FINALIZE_PATH: &str = "/api/submissions/finalize";
 const TEACHER_GRADE_PATH: &str = "/api/teacher/submissions/grade";
@@ -166,11 +168,17 @@ pub async fn auth_middleware(
             Ok(session) => {
                 REFRESH_RATE_LIMITER.clear(&rate_key).await;
                 request.extensions_mut().insert(session.user.clone());
+                let is_password_change = request.uri().path() == CHANGE_PASSWORD_PATH;
                 let mut response = run_with_session(&state, request, next, session).await?;
-                append_cookie(response.headers_mut(), &access_cookie(grant.access_token))
-                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-                append_cookie(response.headers_mut(), &refresh_cookie(new_refresh_token))
-                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                // The handler intentionally clears both cookies after a successful
+                // password change. A refresh earlier in this request must not
+                // reattach a session invalidated by the change.
+                if !is_password_change || !response.status().is_success() {
+                    append_cookie(response.headers_mut(), &access_cookie(grant.access_token))
+                        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                    append_cookie(response.headers_mut(), &refresh_cookie(new_refresh_token))
+                        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                }
                 return Ok(response);
             }
             Err(SessionValidationError::AccountUnavailable) => {
@@ -190,7 +198,7 @@ pub async fn auth_middleware(
 }
 
 fn bypass_session_middleware(path: &str) -> bool {
-    matches!(path, LOGIN_PATH | LOGOUT_PATH)
+    matches!(path, LOGIN_PATH | LOGOUT_PATH | FIRST_LOGIN_PATH)
 }
 
 fn refresh_rejection_invalidates_session(status: u16) -> bool {
@@ -403,6 +411,8 @@ mod tests {
     fn login_and_logout_bypass_session_cookie_cleanup() {
         assert!(bypass_session_middleware(LOGIN_PATH));
         assert!(bypass_session_middleware(LOGOUT_PATH));
+        assert!(bypass_session_middleware(FIRST_LOGIN_PATH));
+        assert!(!bypass_session_middleware("/api/auth/first-login/other"));
         assert!(!bypass_session_middleware("/api/auth/whoami"));
         assert!(!bypass_session_middleware("/protected"));
     }

@@ -119,6 +119,15 @@ async fn main() {
         .route("/api/auth/login", post(api::handlers::login_handler))
         .route("/api/auth/logout", post(api::handlers::logout_handler))
         .route(
+            "/api/auth/first-login",
+            axum::routing::get(api::first_login::first_login_status)
+                .post(api::first_login::complete_first_login),
+        )
+        .route(
+            "/api/auth/change-password",
+            post(api::handlers::auth::change_password_handler),
+        )
+        .route(
             "/api/manager/knowledge-submissions/upload",
             post(api::handlers::knowledge_upload_handler).layer(
                 axum::extract::DefaultBodyLimit::max(
@@ -243,6 +252,25 @@ fn RoleBasedDashboard(requested_section: Option<String>) -> Element {
             };
 
             match RoutingService::resolve_dashboard_section(&user, requested) {
+                Ok(section) if matches!(section.as_str(), "profile" | "settings") => {
+                    let profile = section == "profile";
+                    rsx! {
+                        views::role_based::components::DashboardLayout {
+                            user: user.clone(),
+                            active_section: section,
+                            children: rsx! {
+                                views::role_based::shared::account::AccountPage { user, profile }
+                            }
+                        }
+                    }
+                }
+                Ok(section) if section == "profile-approvals" => rsx! {
+                    views::role_based::components::DashboardLayout {
+                        user,
+                        active_section: section,
+                        children: rsx! { views::role_based::school_manager::requests::PendingRequests {} }
+                    }
+                },
                 Ok(section) => match user.role {
                     domain::SystemRole::PlatformAdmin => {
                         rsx! { PlatformAdminDashboard { section } }

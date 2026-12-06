@@ -742,4 +742,8 @@ VALUES ('ab300000-0000-0000-0000-0000000000b2',
         'parent_ai_update', 'student', 'c0000000-0000-0000-0000-0000000000b3')
 ON CONFLICT (id) DO NOTHING;
 
+-- Reserved test number: password login still works via email as well.
+UPDATE public.users SET phone_number = '+12025550100'
+ WHERE email = 'e2e-teacher-a@example.test';
+
 COMMIT;

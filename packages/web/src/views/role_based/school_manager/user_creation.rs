@@ -1,8 +1,9 @@
-use crate::i18n::use_locale;
+use crate::i18n::{format_product_datetime_text, use_locale, Locale};
 use api::server_functions::class_functions::{get_school_classes, get_subjects};
 use api::server_functions::user_management::{get_school_users, UserListItem};
 use api::server_functions::user_provisioning::{
-    provision_school_user, ProvisionSchoolUserRequest, ProvisionSchoolUserResponse,
+    list_unclaimed_school_users, provision_school_user, reissue_school_user_credential,
+    ProvisionSchoolUserRequest, ProvisionSchoolUserResponse, UnclaimedSchoolUser,
 };
 use dioxus::prelude::*;
 use serde_json::json;
@@ -11,6 +12,8 @@ use serde_json::json;
 pub fn UserCreationHub(on_cancel: EventHandler<()>) -> Element {
     let locale = use_locale();
     let mut active_tab = use_signal(|| "Student".to_string());
+    let mut unclaimed = use_resource(move || async move { list_unclaimed_school_users().await });
+    let mut issued = use_signal(|| None::<(ProvisionSchoolUserResponse, bool)>);
 
     rsx! {
         div { class: "space-y-6",
@@ -39,9 +42,24 @@ pub fn UserCreationHub(on_cancel: EventHandler<()>) -> Element {
                 }
             }
 
+            if let Some((credential, newly_created)) = issued() {
+                CredentialReceipt {
+                    key: "{credential.user_id}-{credential.expires_at}",
+                    credential,
+                    newly_created,
+                    on_close: move |_| issued.set(None),
+                }
+            }
             div { class: "grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]",
-                ProvisioningForm { role: active_tab() }
+                ProvisioningForm {
+                    role: active_tab(),
+                    on_issued: move |response| { issued.set(Some((response, true))); unclaimed.restart(); },
+                }
                 GuidePanel { role: active_tab() }
+            }
+            UnclaimedCredentials {
+                unclaimed,
+                on_issued: move |response| { issued.set(Some((response, false))); unclaimed.restart(); },
             }
         }
     }
@@ -67,7 +85,7 @@ fn RoleTab(role: &'static str, label: String, active_tab: Signal<String>) -> Ele
 }
 
 #[component]
-fn ProvisioningForm(role: String) -> Element {
+fn ProvisioningForm(role: String, on_issued: EventHandler<ProvisionSchoolUserResponse>) -> Element {
     let locale = use_locale();
     let mut first_name = use_signal(String::new);
     let mut last_name = use_signal(String::new);
@@ -88,8 +106,6 @@ fn ProvisioningForm(role: String) -> Element {
     let mut parent_student_user_ids = use_signal(Vec::<String>::new);
     let mut is_submitting = use_signal(|| false);
     let mut error_message = use_signal(|| None::<String>);
-    let mut success = use_signal(|| None::<ProvisionSchoolUserResponse>);
-    let mut reveal_password = use_signal(|| false);
 
     let classes = use_resource(move || async move { get_school_classes().await });
     let subjects = use_resource(move || async move { get_subjects().await });
@@ -152,7 +168,6 @@ fn ProvisioningForm(role: String) -> Element {
 
         let metadata = match role_value.as_str() {
             "Student" => json!({
-                "phone": phone(),
                 "date_of_birth": date_of_birth(),
                 "student_id": external_id(),
                 "grade_level": grade_level(),
@@ -160,14 +175,12 @@ fn ProvisioningForm(role: String) -> Element {
                 "academic_year": academic_year(),
             }),
             "Teacher" => json!({
-                "phone": phone(),
                 "employee_id": external_id(),
                 "department": department(),
                 "hire_date": hire_date(),
                 "qualifications": qualifications(),
             }),
             "Parent" => json!({
-                "phone": phone(),
                 "parent_id": external_id(),
             }),
             _ => json!({}),
@@ -176,6 +189,7 @@ fn ProvisioningForm(role: String) -> Element {
         let request = ProvisionSchoolUserRequest {
             name: format!("{first} {last}"),
             email: email_value,
+            phone_number: Some(phone()).filter(|value| !value.trim().is_empty()),
             role: role_value.clone(),
             metadata: Some(metadata),
             talent_profile_ref: None,
@@ -210,8 +224,6 @@ fn ProvisioningForm(role: String) -> Element {
 
         is_submitting.set(true);
         error_message.set(None);
-        success.set(None);
-        reveal_password.set(false);
 
         spawn(async move {
             match provision_school_user(request).await {
@@ -221,7 +233,7 @@ fn ProvisioningForm(role: String) -> Element {
                     } else if role_value == "Parent" {
                         parents.restart();
                     }
-                    success.set(Some(result));
+                    on_issued.call(result);
                     first_name.set(String::new());
                     last_name.set(String::new());
                     email.set(String::new());
@@ -267,41 +279,11 @@ fn ProvisioningForm(role: String) -> Element {
                 }
             }
 
-            if let Some(result) = success() {
-                div { class: "rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-100", role: "status",
-                    p { class: "font-semibold", "Account created successfully." }
-                    p { class: "mt-1", "The temporary credential below is returned only once. Share it through an approved private channel; do not place it in notes, screenshots, or public messages." }
-                    div { class: "mt-3 flex flex-wrap items-center gap-2",
-                        code { class: "rounded bg-white px-3 py-2 font-mono text-gray-900 dark:bg-gray-950 dark:text-white",
-                            if reveal_password() { "{result.temporary_password}" } else { "••••••••••••••••" }
-                        }
-                        button {
-                            r#type: "button",
-                            class: "rounded border border-amber-300 px-3 py-2 font-medium dark:border-amber-700",
-                            onclick: move |_| reveal_password.set(!reveal_password()),
-                            if reveal_password() { "Hide" } else { "Reveal once" }
-                        }
-                        {
-                            let temporary_password = result.temporary_password.clone();
-                            rsx! {
-                                button {
-                                    r#type: "button",
-                                    class: "rounded border border-amber-300 px-3 py-2 font-medium dark:border-amber-700",
-                                    "aria-label": "Copy temporary credential",
-                                    onclick: move |_| copy_temporary_credential(&temporary_password),
-                                    "Copy credential"
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
             div { class: "grid grid-cols-1 gap-4 md:grid-cols-2",
                 TextField { label: "First name", value: first_name, required: true }
                 TextField { label: "Last name", value: last_name, required: true }
                 TextField { label: "Email", value: email, required: true, input_type: "email" }
-                TextField { label: "Phone", value: phone, required: role == "Teacher" || role == "Parent", input_type: "tel" }
+                TextField { label: "Phone", value: phone, required: role == "Teacher" || role == "Parent", input_type: "tel", placeholder: "+98 912 345 6789" }
             }
 
             if role == "Student" {
@@ -364,6 +346,179 @@ fn ProvisioningForm(role: String) -> Element {
                     class: "rounded-lg bg-primary px-5 py-2.5 font-semibold text-white disabled:opacity-50",
                     disabled: is_submitting(),
                     if is_submitting() { "Creating account…" } else { "Create account" }
+                }
+            }
+        }
+    }
+}
+
+fn credential_copy(locale: Locale, en: &'static str, fa: &'static str) -> &'static str {
+    if locale == Locale::Fa {
+        fa
+    } else {
+        en
+    }
+}
+
+#[component]
+fn CredentialReceipt(
+    credential: ProvisionSchoolUserResponse,
+    newly_created: bool,
+    on_close: EventHandler<()>,
+) -> Element {
+    let locale = use_locale().current();
+    let mut revealed = use_signal(|| false);
+    let expiry = format_product_datetime_text(&credential.expires_at, locale);
+    let value_to_copy = credential.temporary_password.clone();
+    rsx! {
+        section {
+            class: "rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-100",
+            "aria-labelledby": "credential-receipt-title",
+            h3 { id: "credential-receipt-title", class: "font-semibold", role: "status",
+                if newly_created {
+                    {credential_copy(locale, "Account created successfully.", "حساب با موفقیت ایجاد شد.")}
+                } else {
+                    {credential_copy(locale, "New temporary credential issued.", "رمز موقت جدید صادر شد.")}
+                }
+            }
+            p { class: "mt-1",
+                {credential_copy(locale,
+                    "Share this one-time credential privately. It cannot be recovered after you close or refresh this page. The user must choose a new password before signing in.",
+                    "این رمز یک‌بارمصرف را خصوصی ارسال کنید. پس از بستن یا تازه‌سازی این صفحه قابل بازیابی نیست. کاربر باید قبل از ورود رمز جدیدی انتخاب کند.",
+                )}
+            }
+            p { class: "mt-1",
+                {credential_copy(locale, "Expires: ", "پایان اعتبار: ")}
+                bdi { "{expiry}" }
+            }
+            div { class: "mt-3 flex flex-wrap items-center gap-2",
+                code { class: "rounded bg-white px-3 py-2 font-mono text-gray-900 dark:bg-gray-950 dark:text-white",
+                    dir: "ltr", style: "overflow-wrap:anywhere",
+                    if revealed() { "{credential.temporary_password}" } else { "••••••••••••••••" }
+                }
+                button {
+                    r#type: "button", class: "et-ui-button et-ui-button--secondary",
+                    "data-testid": "credential-reveal",
+                    onclick: move |_| revealed.set(!revealed()),
+                    if revealed() {
+                        {credential_copy(locale, "Hide credential", "پنهان‌کردن رمز")}
+                    } else {
+                        {credential_copy(locale, "Reveal once", "نمایش یک‌باره")}
+                    }
+                }
+                button {
+                    r#type: "button", class: "et-ui-button et-ui-button--secondary",
+                    "aria-label": credential_copy(locale, "Copy temporary credential", "کپی رمز موقت"),
+                    onclick: move |_| copy_temporary_credential(&value_to_copy),
+                    {credential_copy(locale, "Copy credential", "کپی رمز")}
+                }
+                button {
+                    r#type: "button", class: "et-ui-button et-ui-button--secondary",
+                    onclick: move |_| on_close.call(()),
+                    {credential_copy(locale, "Done", "پایان")}
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn UnclaimedCredentials(
+    unclaimed: Resource<Result<Vec<UnclaimedSchoolUser>, ServerFnError>>,
+    on_issued: EventHandler<ProvisionSchoolUserResponse>,
+) -> Element {
+    let locale = use_locale().current();
+    let mut busy = use_signal(|| false);
+    let mut confirmation = use_signal(|| None::<(String, String)>);
+    let mut error = use_signal(|| false);
+    let mut unclaimed = unclaimed;
+    let users = unclaimed.read();
+    rsx! {
+        section { class: "et-ui-card space-y-4 p-6", "aria-labelledby": "unclaimed-title",
+            h3 { id: "unclaimed-title", class: "text-lg font-semibold",
+                {credential_copy(locale, "Unclaimed accounts", "حساب‌های راه‌اندازی‌نشده")}
+            }
+            p { class: "text-sm text-gray-600 dark:text-gray-300",
+                {credential_copy(locale,
+                    "If a credential was lost, expired or already used to start setup, issue a replacement. Any earlier credential or unfinished setup stops working.",
+                    "اگر رمز موقت گم شده، منقضی شده یا برای شروع راه‌اندازی استفاده شده است، رمز جایگزین صادر کنید. رمزهای قبلی یا راه‌اندازی‌های ناتمام دیگر کار نمی‌کنند.",
+                )}
+            }
+            if error() {
+                p { role: "alert", class: "text-sm text-red-700 dark:text-red-300",
+                    {credential_copy(locale, "The replacement was not issued. The account may already be claimed.", "رمز جایگزین صادر نشد. ممکن است حساب راه‌اندازی شده باشد.")}
+                }
+            }
+            match users.as_ref() {
+                None => rsx! { p { role: "status", {credential_copy(locale, "Loading accounts…", "در حال بارگذاری حساب‌ها…")} } },
+                Some(Err(_)) => rsx! {
+                    p { role: "alert", {credential_copy(locale, "Unclaimed accounts could not be loaded.", "بارگذاری حساب‌های راه‌اندازی‌نشده ممکن نشد.")} }
+                    button { class: "et-ui-button et-ui-button--secondary", r#type: "button", onclick: move |_| unclaimed.restart(),
+                        {credential_copy(locale, "Try again", "تلاش دوباره")}
+                    }
+                },
+                Some(Ok(items)) if items.is_empty() => rsx! {
+                    p { {credential_copy(locale, "No unclaimed accounts for this school.", "این مدرسه حساب راه‌اندازی‌نشده ندارد.")} }
+                },
+                Some(Ok(items)) => rsx! {
+                    ul { class: "space-y-2",
+                        for item in items {
+                            {
+                                let target = item.user_id.clone();
+                                let name = item.name.clone();
+                                rsx! {
+                                    li { key: "{target}", class: "flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 p-3 dark:border-gray-700",
+                                        div {
+                                            p { class: "font-medium", "{item.name}" }
+                                            bdi { class: "text-sm text-gray-600 dark:text-gray-300", "{item.email}" }
+                                        }
+                                        button {
+                                            r#type: "button", class: "et-ui-button et-ui-button--secondary",
+                                            disabled: busy(),
+                                            "data-testid": "credential-reissue",
+                                            onclick: move |_| { confirmation.set(Some((target.clone(), name.clone()))); error.set(false); },
+                                            {credential_copy(locale, "Issue replacement", "صدور رمز جایگزین")}
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+            }
+            if let Some((target, name)) = confirmation() {
+                div { class: "rounded-lg border border-amber-300 p-3", role: "group", "aria-label": credential_copy(locale, "Confirm credential replacement", "تأیید صدور رمز جایگزین"),
+                    p {
+                        {credential_copy(locale, "Replace the temporary credential for ", "صدور رمز موقت جایگزین برای ")}
+                        bdi { "{name}" }
+                        "?"
+                    }
+                    div { class: "mt-2 flex flex-wrap gap-2",
+                        button {
+                            r#type: "button", class: "et-ui-button et-ui-button--primary",
+                            disabled: busy(),
+                            "data-testid": "credential-reissue-confirm",
+                            onclick: move |_| {
+                                if busy() { return }
+                                busy.set(true);
+                                let id = target.clone();
+                                spawn(async move {
+                                    match reissue_school_user_credential(id).await {
+                                        Ok(credential) => { on_issued.call(credential); confirmation.set(None); }
+                                        Err(_) => error.set(true),
+                                    }
+                                    busy.set(false);
+                                });
+                            },
+                            {credential_copy(locale, "Replace now", "جایگزینی رمز")}
+                        }
+                        button {
+                            r#type: "button", class: "et-ui-button et-ui-button--secondary",
+                            disabled: busy(),
+                            onclick: move |_| confirmation.set(None),
+                            {credential_copy(locale, "Cancel", "انصراف")}
+                        }
+                    }
                 }
             }
         }
@@ -580,6 +735,11 @@ fn parent_required_message() -> String {
 fn user_error_message(raw: &str) -> String {
     if raw.contains("user.duplicate_email") {
         "That email is already in use.".to_string()
+    } else if raw.contains("user.duplicate_phone") {
+        "That phone number is already in use.".to_string()
+    } else if raw.contains("user.phone_invalid") {
+        "Enter an international phone number or an Iranian mobile number beginning with 09."
+            .to_string()
     } else if raw.contains("user.student_relationship_conflict") {
         "One of the selected students is unavailable or is already linked to another parent."
             .to_string()

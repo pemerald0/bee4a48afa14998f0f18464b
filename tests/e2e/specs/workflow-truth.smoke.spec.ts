@@ -17,15 +17,27 @@ const GUIDED_ASSIGNMENT = 'E2E Guided Publish Draft';
 
 type CreationRole = 'Student' | 'Teacher' | 'Parent';
 
-async function signIn(page: Page, email: string, password = FIXTURE_PASSWORD): Promise<void> {
+async function signIn(page: Page, email: string, password = FIXTURE_PASSWORD, completeSetup = password !== FIXTURE_PASSWORD): Promise<void> {
   // This workflow intentionally asserts English product labels. Make the locale
   // contract explicit now that those labels are correctly localized instead of
   // relying on the old hardcoded-English implementation.
   await page.addInitScript(() => localStorage.setItem('edutalent_locale', 'en'));
   await page.goto('/');
-  await page.locator('input[type="email"]').fill(email);
+  await page.locator('input[name="email"]').fill(email);
   await page.locator('input[type="password"]').fill(password);
   await page.getByRole('button', { name: /sign in|ورود/i }).click();
+  if (completeSetup) {
+    // A manager-issued credential permits setup only. Finish setup through the
+    // real form before any student, teacher or parent dashboard assertions.
+    const permanentPassword = 'E2eWorkflow!Permanent42';
+    await expect(page.getByRole('heading', { name: 'Set your password' })).toBeVisible();
+    await page.locator('input[name="first-login-password"]').fill(permanentPassword);
+    await page.locator('input[name="first-login-password-confirmation"]').fill(permanentPassword);
+    await page.getByRole('button', { name: 'Save password', exact: true }).click();
+    await page.locator('input[name="email"]').fill(email);
+    await page.locator('input[name="password"]').fill(permanentPassword);
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  }
   await expect(page).toHaveURL(/\/dashboard$/);
 }
 
@@ -227,26 +239,27 @@ test('manager provisions Student Teacher Parent and guided publish persists @smo
   await expect(page.getByText('E2E Student B', { exact: true })).toHaveCount(0);
 });
 
-test('manager settings tabs are sequentially keyboard reachable @smoke @workflow-truth', async ({ page }) => {
+test('manager Settings and Profile open distinct keyboard-accessible screens @smoke @workflow-truth @account', async ({ page }) => {
   await signIn(page, MANAGER_EMAIL);
-  await page.getByText(/system settings|تنظیمات سیستم/i).first().click();
-  await expect(page.getByRole('tab')).toHaveCount(4);
+  await page.goto('/dashboard/settings');
+  const settings = page.getByTestId('account-settings');
+  await expect(settings).toBeVisible();
+  await expect(page.getByTestId('account-profile')).toHaveCount(0);
 
-  const roleTabs = page.getByRole('tab');
-  const profileTab = roleTabs.nth(0);
-  const securityTab = roleTabs.nth(1);
-  const generalTab = roleTabs.nth(2);
-  const notificationTab = roleTabs.nth(3);
-  for (const tab of [profileTab, securityTab, generalTab, notificationTab]) {
-    await expect(tab).toHaveAttribute('tabindex', '0');
-  }
-
-  await profileTab.focus();
+  const current = settings.locator('#account-current-password');
+  const next = settings.locator('#account-new-password');
+  const confirm = settings.locator('#account-confirm-password');
+  await current.focus();
   await page.keyboard.press('Tab');
-  await expect(securityTab).toBeFocused();
-  await page.keyboard.press('Enter');
-  await expect(securityTab).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('tabpanel')).toContainText(/password change is unavailable|تغییر رمز عبور/i);
+  await expect(next).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(confirm).toBeFocused();
+
+  await page.locator('.et-account__header-link').click();
+  await expect(page).toHaveURL(/\/dashboard\/profile$/);
+  await expect(page.getByTestId('account-profile')).toBeVisible();
+  await expect(settings).toHaveCount(0);
+  await expect(page.locator('input[type="password"]')).toHaveCount(0);
 });
 
 test('knowledge storage unavailable state recovers and real PDF upload persists @smoke @workflow-truth', async ({ page, request }) => {
@@ -283,4 +296,69 @@ test('knowledge storage unavailable state recovers and real PDF upload persists 
   await expect(submission).toContainText('Submitted');
   await expect(submission.getByRole('button', { name: 'Edit', exact: true })).toBeEnabled();
   await expect(submission).not.toContainText('Published');
+});
+
+test('manager can replace a lost credential and first login must set a password @smoke @workflow-truth @account', async ({ page }) => {
+  const email = 'e2e-first-login-student@example.test';
+  await signIn(page, MANAGER_EMAIL);
+  await openUserCreation(page);
+  await page.getByLabel('First name').fill('E2E Credential');
+  await page.getByLabel('Last name').fill('Student');
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Date of birth').fill('2012-05-10');
+  await page.getByLabel('Student ID').fill('E2E-FIRST-LOGIN');
+  await page.getByLabel('Grade level').fill('8');
+  await page.getByLabel('Enrollment date').fill('2026-08-22');
+  await page.getByLabel('Academic year').fill('2026-2027');
+  await page.getByRole('button', { name: 'Create account', exact: true }).click();
+  const supersededSecret = await revealTemporaryPassword(page);
+
+  await page.reload();
+  await openUserCreation(page);
+  const unclaimed = page.getByRole('region', { name: 'Unclaimed accounts' });
+  const account = unclaimed.getByRole('listitem').filter({ hasText: email });
+  await expect(account).toBeVisible();
+  await expect(page.locator('code')).toHaveCount(0);
+  await account.getByTestId('credential-reissue').click();
+  await page.getByTestId('credential-reissue-confirm').click();
+  await expect(page.getByText('New temporary credential issued.')).toBeVisible();
+  await page.getByTestId('credential-reveal').click();
+  const setupSecret = (await page.locator('code').textContent())?.trim() ?? '';
+  expect(setupSecret).not.toBe(supersededSecret);
+  expect(setupSecret.length).toBeGreaterThan(32);
+
+  await endSession(page);
+  const revoked = await page.request.post('/api/auth/login', {
+    data: { email, password: supersededSecret },
+  });
+  expect(revoked.status()).toBe(401);
+  await page.locator('input[name="email"]').fill(email);
+  await page.locator('input[name="password"]').fill(setupSecret);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Set your password', exact: true })).toBeVisible();
+  const cookies = await page.context().cookies();
+  expect(cookies.map(cookie => cookie.name)).not.toContain('access_token');
+  expect(cookies.map(cookie => cookie.name)).not.toContain('refresh_token');
+  expect(cookies.find(cookie => cookie.name === '__Secure-edu_first_login')).toMatchObject({
+    path: '/api/auth/first-login', httpOnly: true, secure: true, sameSite: 'Strict',
+  });
+  expect((await page.request.post('/api/auth/whoami', { data: {} })).status()).toBe(401);
+  // Reload can resume setup, but the original slip cannot create a second setup.
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Set your password', exact: true })).toBeVisible();
+  expect((await page.request.post('/api/auth/login', { data: { email, password: setupSecret } })).status()).toBe(401);
+
+  const password = 'E2eFirstLogin!Permanent42';
+  await page.locator('input[name="first-login-password"]').fill(password);
+  await page.locator('input[name="first-login-password-confirmation"]').fill(password);
+  await page.getByRole('button', { name: 'Save password', exact: true }).click();
+  await expect(page.locator('input[name="email"]')).toBeVisible();
+  expect((await page.request.post('/api/auth/first-login', { data: { new_password: password } })).status()).toBe(401);
+  expect((await page.request.post('/api/auth/login', { data: { email, password: setupSecret } })).status()).toBe(401);
+  await signIn(page, email, password, false);
+
+  await endSession(page);
+  await signIn(page, MANAGER_EMAIL);
+  await openUserCreation(page);
+  await expect(unclaimed.getByRole('listitem').filter({ hasText: email })).toHaveCount(0);
 });

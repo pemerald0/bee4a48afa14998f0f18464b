@@ -37,6 +37,15 @@ impl RoutingService {
     }
 
     pub fn can_access_dashboard_section(user: &User, section: &str) -> bool {
+        if matches!(section, "profile" | "settings") {
+            return true;
+        }
+        if section == "profile-approvals" {
+            return matches!(
+                user.role,
+                SystemRole::SchoolManager | SystemRole::PlatformAdmin
+            );
+        }
         let capabilities = PRODUCTION_PRODUCT_CAPABILITIES;
         match user.role {
             SystemRole::PlatformAdmin => {
@@ -46,12 +55,7 @@ impl RoutingService {
                 )
             }
             SystemRole::SchoolManager => match section {
-                "overview"
-                | "users"
-                | "classes"
-                | "knowledge-submissions"
-                | "settings"
-                | "profile" => true,
+                "overview" | "users" | "classes" | "knowledge-submissions" => true,
                 "reports" => capabilities.school_manager_reports,
                 _ => false,
             },
@@ -215,16 +219,6 @@ impl RoutingService {
                         "bar_chart",
                     ));
                 }
-                items.push(NavigationItem::section(
-                    "settings",
-                    locale.t("nav.settings"),
-                    "settings",
-                ));
-                items.push(NavigationItem::section(
-                    "profile",
-                    locale.t("nav.profile"),
-                    "person_outline",
-                ));
             }
             SystemRole::Teacher => {
                 items.extend_from_slice(&[
@@ -289,6 +283,23 @@ impl RoutingService {
             }
         }
 
+        if Self::can_access_dashboard_section(user, "profile-approvals") {
+            items.push(NavigationItem::section(
+                "profile-approvals",
+                locale.t("account.approvals.title"),
+                "fact_check",
+            ));
+        }
+        items.push(NavigationItem::section(
+            "profile",
+            locale.t("nav.profile"),
+            "person_outline",
+        ));
+        items.push(NavigationItem::section(
+            "settings",
+            locale.t("nav.settings"),
+            "settings",
+        ));
         items
     }
 

@@ -74,6 +74,8 @@ pub fn PendingRequests() -> Element {
                                                         strong { "{locale.t(label)}: " }
                                                         bdi { dir: if field == "name" { "auto" } else { "ltr" }, "{value}" }
                                                     }
+                                                } else if field == "phone_number" && item.payload_diff.get(field).is_some_and(serde_json::Value::is_null) {
+                                                    p { "{locale.t(\"account.approvals.remove_phone\")}" }
                                                 }
                                             }
                                         }

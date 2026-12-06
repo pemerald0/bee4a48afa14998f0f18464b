@@ -42,6 +42,7 @@ pub(crate) fn account_translation(key: &'static str, locale: Locale) -> Option<&
         "account.language.hint" => ("Changes take effect immediately and are remembered in this browser.", "تغییر زبان بلافاصله اعمال می‌شود و در همین مرورگر به خاطر سپرده می‌شود."),
         "account.approvals.title" => ("Profile approvals", "تأیید تغییرات پروفایل"),
         "account.approvals.scope" => ("Review only the requests assigned to your role and school.", "فقط درخواست‌های تعیین‌شده برای نقش و مدرسهٔ شما در این فهرست قابل بررسی‌اند."),
+        "account.approvals.remove_phone" => ("Remove phone number and disable sign-in with it", "حذف شماره تلفن و غیرفعال‌کردن ورود با آن"),
         "account.approvals.saved" => ("Decision saved.", "تصمیم ثبت شد."),
         "account.approvals.error" => ("The decision could not be saved. Refresh and try again.", "ثبت تصمیم ممکن نشد. صفحه را تازه کنید و دوباره تلاش کنید."),
         "account.approvals.load_error" => ("Requests could not be loaded.", "بارگذاری درخواست‌ها ممکن نشد."),

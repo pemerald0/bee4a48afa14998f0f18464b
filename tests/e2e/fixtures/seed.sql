@@ -745,5 +745,7 @@ ON CONFLICT (id) DO NOTHING;
 -- Reserved test number: password login still works via email as well.
 UPDATE public.users SET phone_number = '+12025550100'
  WHERE email = 'e2e-teacher-a@example.test';
+UPDATE public.users SET phone_number = '+12025550101'
+ WHERE email = 'e2e-parent-empty@example.test';
 
 COMMIT;

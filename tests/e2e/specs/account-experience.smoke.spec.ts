@@ -70,11 +70,14 @@ test('A profile change stays pending until reviewed by the school manager @smoke
   const profile = page.getByTestId('account-profile');
   const originalName = 'E2E Parent Empty';
   const requestedName = 'E2E Parent Requested Edit';
+  const originalPhone = '+12025550101';
 
   await expect(profile.getByText(originalName, { exact: true }).first()).toBeVisible();
   await profile.getByRole('button', { name: 'Request a change' }).click();
   const editor = profile.getByRole('form', { name: 'Request a change' });
   await editor.getByLabel('Full name').fill(requestedName);
+  await expect(editor.getByLabel('Phone number')).toHaveValue(originalPhone);
+  await editor.getByLabel('Phone number').fill('');
   await editor.getByRole('button', { name: 'Submit for review' }).click();
   const history = profile.getByTestId('account-request-history');
   await expect(history.getByText('Pending review', { exact: true })).toBeVisible();
@@ -85,6 +88,7 @@ test('A profile change stays pending until reviewed by the school manager @smoke
   await page.goto('/dashboard/profile-approvals');
   const pending = page.getByTestId('profile-approvals').getByRole('article').filter({ hasText: requestedName });
   await expect(pending).toBeVisible();
+  await expect(pending.getByText('Remove phone number and disable sign-in with it', { exact: true })).toBeVisible();
   // Decline so this test leaves the fixture's original identity and sign-in unchanged.
   await pending.getByRole('button', { name: /reject/i }).click();
   await expect(page.getByText('Decision saved.', { exact: true })).toBeVisible();
@@ -92,6 +96,7 @@ test('A profile change stays pending until reviewed by the school manager @smoke
   await signIn(page, 'e2e-parent-empty@example.test');
   await page.goto('/dashboard/profile');
   await expect(history.getByText('Declined', { exact: true })).toBeVisible();
+  await expect(profile.getByText(originalPhone, { exact: true })).toBeVisible();
   await expect(profile.getByText(originalName, { exact: true }).first()).toBeVisible();
 });
 

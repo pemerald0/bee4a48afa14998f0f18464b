@@ -34,13 +34,16 @@ pub fn Header(user: User, page_title: String, on_open_navigation: EventHandler) 
                 }
             }
 
-            div { class: "et-topbar-end", NotificationDropdown {} }
+            div { class: "et-topbar-end",
+                NotificationDropdown { can_open_parent_chat: user.role == crate::domain::SystemRole::Parent }
+            }
         }
     }
 }
 
 #[component]
-pub fn NotificationDropdown() -> Element {
+pub fn NotificationDropdown(#[props(default)] can_open_parent_chat: bool) -> Element {
+    let nav = use_navigator();
     let mut is_open = use_signal(|| false);
     let mut mark_all_pending = use_signal(|| false);
     let mut busy_notification = use_signal(|| None::<String>);
@@ -77,6 +80,9 @@ pub fn NotificationDropdown() -> Element {
                     expanded: is_open(),
                     onclick: move |_| {
                         operation_error.set(None);
+                        if !is_open() {
+                            notification_resource.restart();
+                        }
                         is_open.set(!is_open());
                     },
                 }
@@ -155,6 +161,8 @@ pub fn NotificationDropdown() -> Element {
                                     {
                                         let notification_id = notification.id.to_string();
                                         let pending = busy_notification().as_deref() == Some(notification_id.as_str());
+                                        let open_parent_chat = can_open_parent_chat
+                                            && notification.notification_type == "parent_ai_update";
                                         rsx! {
                                             NotificationItem {
                                                 key: "{notification.id}",
@@ -174,7 +182,15 @@ pub fn NotificationDropdown() -> Element {
                                                     operation_error.set(None);
                                                     spawn(async move {
                                                         match api::server_functions::notification_functions::mark_notification_as_read(notification_id).await {
-                                                            Ok(_) => notification_resource.restart(),
+                                                            Ok(_) => {
+                                                                notification_resource.restart();
+                                                                if open_parent_chat {
+                                                                    is_open.set(false);
+                                                                    nav.push(crate::Route::DashboardSectionRoute {
+                                                                        section: "ai-chat".to_string(),
+                                                                    });
+                                                                }
+                                                            }
                                                             Err(_) => operation_error.set(Some(failed)),
                                                         }
                                                         busy_notification.set(None);

@@ -336,6 +336,13 @@ pub async fn ask_parent_academic_chat(
         .await
         .map_err(|_| ServerFnError::new("parent.ai_context_unavailable"))?
         .ok_or_else(|| ServerFnError::new("parent.child_not_linked"))?;
+        if !crate::server_functions::parent_update_functions::interactive_chat_allowed(
+            &pool, parent_id, child_id,
+        )
+        .await?
+        {
+            return Err(ServerFnError::new("parent.ai_consent_required"));
+        }
         enforce_parent_ai_request_budget(parent_id).await?;
 
         // No private submissions, raw feedback, profiles, sibling identities,
@@ -418,6 +425,13 @@ pub async fn ask_parent_academic_chat(
             "assignments": records,
             "no_records_means_not_available": true,
         });
+        if !crate::server_functions::parent_update_functions::interactive_chat_allowed(
+            &pool, parent_id, child_id,
+        )
+        .await?
+        {
+            return Err(ServerFnError::new("parent.ai_consent_required"));
+        }
         let mut config =
             LlmConfig::from_env().map_err(|_| ServerFnError::new("parent.ai_unavailable"))?;
         config.max_tokens = config.max_tokens.min(768);

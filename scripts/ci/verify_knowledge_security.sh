@@ -766,3 +766,8 @@ BEGIN
     END IF;
 END $$;
 SQL
+
+# Recurring parent updates touch the same transaction-scoped identity and
+# notification boundary. Run the synthetic tenant/redelivery checks on both
+# targeted and final database proof, with no configured AI provider.
+bash "$(dirname "${BASH_SOURCE[0]}")/verify_parent_updates_rls.sh"

@@ -350,6 +350,65 @@ impl LlmConfig {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum ScheduledParentTopic {
+    Overview,
+    DueWork,
+    Grades,
+}
+
+#[derive(Clone)]
+pub(crate) struct ScheduledParentTemplate {
+    opening: String,
+    advice: String,
+}
+
+impl ScheduledParentTemplate {
+    const SLOT: &'static str = "[[ACADEMIC_FACTS]]";
+
+    pub(crate) fn parse(content: &str) -> Result<Self, LlmError> {
+        let invalid =
+            || LlmError::InvalidResponse("invalid scheduled parent message template".to_string());
+        let reply: Value = serde_json::from_str(content).map_err(|_| invalid())?;
+        let text = reply
+            .get("template")
+            .and_then(Value::as_str)
+            .ok_or_else(invalid)?;
+        let (opening, advice) = text.split_once(Self::SLOT).ok_or_else(invalid)?;
+        let (opening, advice) = (opening.trim(), advice.trim());
+        let safe = |part: &str| {
+            part.chars().count() <= 200
+                && !part.contains("://")
+                && !part.chars().any(|c| {
+                    c.is_numeric()
+                        || matches!(c, '<' | '>' | '[' | ']' | '{' | '}' | '@')
+                        || (c.is_control() && c != '\n')
+                })
+        };
+        if opening.is_empty() || !safe(opening) || !safe(advice) {
+            return Err(invalid());
+        }
+        Ok(Self {
+            opening: opening.to_string(),
+            advice: advice.to_string(),
+        })
+    }
+
+    /// The exact facts are inserted only after the model call has completed.
+    pub(crate) fn render(self, facts: &str, persian: bool) -> String {
+        if self.advice.is_empty() {
+            format!("{}\n\n{facts}", self.opening)
+        } else {
+            let label = if persian {
+                "پیشنهاد گفت‌وگو:"
+            } else {
+                "Conversation suggestion:"
+            };
+            format!("{}\n\n{facts}\n\n{label} {}", self.opening, self.advice)
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct ExternalLlmClient {
     client: reqwest::Client,
@@ -1012,6 +1071,48 @@ impl ExternalLlmClient {
         .map_err(|_| LlmError::InvalidResponse("Invalid PDF grading suggestion".to_string()))
     }
 
+    /// Generate reusable, non-personal copy only. This typed boundary cannot
+    /// accept academic facts, names, IDs, staff prompts or chat transcripts.
+    /// The school UUID is used exclusively for the existing gateway quota
+    /// header and is not placed in the model input.
+    pub(crate) async fn write_scheduled_parent_template(
+        &self,
+        school_id: Uuid,
+        topic: ScheduledParentTopic,
+        persian: bool,
+    ) -> Result<ScheduledParentTemplate, LlmError> {
+        let topic = match topic {
+            ScheduledParentTopic::Overview => "general schoolwork",
+            ScheduledParentTopic::DueWork => "assignment status",
+            ScheduledParentTopic::Grades => "recorded grades",
+        };
+        let language = if persian { "Persian" } else { "English" };
+        let messages = vec![
+            ChatMessage {
+                role: "system".to_string(),
+                content: concat!(
+                    "Write a generic, reusable school progress message frame for a parent, ",
+                    "consisting of a short neutral opening, followed by exactly ",
+                    "[[ACADEMIC_FACTS]], followed by one optional home conversation suggestion. ",
+                    "No learner facts have been supplied. Never assert a particular outcome, ",
+                    "include names or numbers, assume missing work, or claim to have contacted anyone. ",
+                    "Return only a JSON object with the string key template. Use plain text, ",
+                    "no links, markup, headings, bullet lists, or signatures."
+                ).to_string(),
+            },
+            ChatMessage {
+                role: "user".to_string(),
+                content: format!(
+                    "Build a generic scheduled parent update frame. Language: {language}. Topic: {topic}."
+                ),
+            },
+        ];
+        let (content, _) = self
+            .chat_completion_for_school(school_id, messages, true)
+            .await?;
+        ScheduledParentTemplate::parse(&content)
+    }
+
     /// Read-only Parent academic help. Only caller-authorized, bounded factual
     /// records are accepted. Prior conversation is user-supplied *questions*
     /// only; model answers are never trusted as factual context.
@@ -1365,6 +1466,73 @@ mod tests {
             answer,
             "Recorded mathematics grade is 18/20; review the original record."
         );
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn scheduled_parent_message_uses_only_generic_gateway_copy_and_inserts_facts_locally() {
+        use axum::{extract::Json, http::HeaderMap, routing::post, Router};
+        let school = Uuid::new_v4();
+        let app = Router::new().route(
+            "/v1/chat/completions",
+            post(move |headers: HeaderMap, Json(body): Json<Value>| async move {
+                assert_eq!(
+                    headers.get("x-edutalent-school-id").unwrap().to_str().unwrap(),
+                    school.to_string()
+                );
+                assert_eq!(body["response_format"]["type"], "json_object");
+                let messages = body["messages"].as_array().unwrap();
+                assert_eq!(messages.len(), 2);
+                assert_eq!(messages[0]["role"], "system");
+                assert_eq!(messages[1]["role"], "user");
+                let instruction = messages[0]["content"].as_str().unwrap();
+                assert!(instruction.contains("[[ACADEMIC_FACTS]]"));
+                assert!(instruction.contains("Never assert a particular outcome"));
+                let topic = messages[1]["content"].as_str().unwrap();
+                let content = match topic {
+                    "Build a generic scheduled parent update frame. Language: Persian. Topic: assignment status." => json!({
+                         "template": "مروری کوتاه بر فعالیت‌های تحصیلی.\n[[ACADEMIC_FACTS]]\nاین مرور می‌تواند شروع گفت‌وگو باشد."
+                    }),
+                    "Build a generic scheduled parent update frame. Language: English. Topic: recorded grades." => json!({
+                         "template": "Here is an invalid response without a slot."
+                    }),
+                    other => panic!("unexpected generic model payload: {other}"),
+                };
+                assert!(!body.to_string().contains(&school.to_string()));
+                assert!(!body.to_string().contains("PRIVATE-LOCAL-SYNTHETIC"));
+                Json(json!({
+                    "model": "deepseek-chat",
+                    "choices": [{"index":0,"message":{"role":"assistant","content":content.to_string()}}]
+                }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let mut llm = client();
+        llm.test_chat_url = Some(format!("http://127.0.0.1:{port}/v1/chat/completions"));
+        let template = llm
+            .write_scheduled_parent_template(school, ScheduledParentTopic::DueWork, true)
+            .await
+            .unwrap();
+        let private_body = "PRIVATE-LOCAL-SYNTHETIC, recorded grade 18/20";
+        let result = template.render(private_body, true);
+        assert!(result.contains(private_body));
+        assert!(result.contains("گفت"));
+        assert!(!result.contains("[[ACADEMIC_FACTS]]"));
+        assert!(llm
+            .write_scheduled_parent_template(school, ScheduledParentTopic::Grades, false)
+            .await
+            .is_err());
+        assert!(ScheduledParentTemplate::parse(
+            r#"{"template":"First [[ACADEMIC_FACTS]] second [[ACADEMIC_FACTS]]"}"#
+        )
+        .is_err());
+        assert!(ScheduledParentTemplate::parse(
+            r#"{"template":"Grade 18/20 [[ACADEMIC_FACTS]] Keep going"}"#
+        )
+        .is_err());
         handle.abort();
     }
 

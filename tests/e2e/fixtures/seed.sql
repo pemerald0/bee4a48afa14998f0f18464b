@@ -720,4 +720,26 @@ ON CONFLICT (custom_assignment_id, attempt_number) DO NOTHING;
 SET CONSTRAINTS ALL IMMEDIATE;
 ALTER TABLE public.submission_attempts ENABLE TRIGGER submission_attempt_append_guard;
 
+-- Synthetic delivery establishes a visible in-app notification and transcript
+-- without configuring an external AI provider or requiring a background timer.
+INSERT INTO public.parent_update_schedules (school_id, enabled, interval_days, prompt)
+VALUES ('a0000000-0000-0000-0000-0000000000b1', true, 3, 'Review recent assignments.')
+ON CONFLICT (school_id) DO NOTHING;
+INSERT INTO public.parent_update_messages
+    (id, school_id, parent_id, child_id, answer, records_consulted, as_of)
+VALUES ('ab300000-0000-0000-0000-0000000000b1',
+        'a0000000-0000-0000-0000-0000000000b1',
+        'b0000000-0000-0000-0000-0000000000b4',
+        'c0000000-0000-0000-0000-0000000000b3',
+        'Synthetic parent update for School B.', 2, TIMESTAMPTZ '2026-01-15T10:00:00Z')
+ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.notifications
+    (id, user_id, school_id, title, message, notification_type, resource_type, resource_id)
+VALUES ('ab300000-0000-0000-0000-0000000000b2',
+        'b0000000-0000-0000-0000-0000000000b4',
+        'a0000000-0000-0000-0000-0000000000b1',
+        'Scheduled student update', 'Read your update in AI Chat.',
+        'parent_ai_update', 'student', 'c0000000-0000-0000-0000-0000000000b3')
+ON CONFLICT (id) DO NOTHING;
+
 COMMIT;

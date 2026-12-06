@@ -581,7 +581,7 @@ test('parent academic guidance has accessible scoped controls, consent remains r
   await expect(history).toHaveAttribute('aria-label', /.+/);
   await expect(workspace.locator('.et-parent-chat__empty')).toBeVisible();
   await expect(workspace.locator('textarea')).toBeVisible();
-  const send = workspace.getByRole('button').last();
+  const send = workspace.locator('button[type="submit"]');
   await expect(send).toBeDisabled();
   await testInfo.attach('aurora-parent-chat', {
     body: await page.screenshot({ fullPage: true }),

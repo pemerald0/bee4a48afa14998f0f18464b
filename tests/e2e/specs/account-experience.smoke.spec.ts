@@ -30,6 +30,7 @@ test('Profile and Settings stay separate on mobile and remember language @smoke 
   await page.goto('/dashboard/profile');
 
   const profile = page.getByTestId('account-profile');
+  await expect(profile).toHaveCSS('display', 'grid');
   await expect(profile.getByText('E2E Student A', { exact: true }).first()).toBeVisible();
   await expect(profile.getByRole('heading', { name: 'Personal information' })).toBeVisible();
   await expect(profile.getByText('e2e-student-a@example.test', { exact: true })).toBeVisible();
@@ -49,6 +50,8 @@ test('Profile and Settings stay separate on mobile and remember language @smoke 
   await page.reload();
   await expect(settings.getByRole('radio', { name: 'فارسی' })).toBeChecked();
   await expect(settings.getByLabel('رمز عبور فعلی')).toBeVisible();
+  await expect(settings).toHaveCSS('display', 'grid');
+  await expect(settings.getByRole('form')).toHaveCSS('display', 'grid');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   await testInfo.attach('settings-mobile-rtl', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
 

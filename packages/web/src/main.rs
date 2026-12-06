@@ -45,6 +45,7 @@ const DASHBOARD_REMAKE_CSS: Asset = asset!("/assets/dashboard-remake.css");
 const DESIGN_SYSTEM_CSS: Asset = asset!("/assets/design-system.css");
 const DESIGN_SYSTEM_COMPAT_CSS: Asset = asset!("/assets/design-system-compat.css");
 const MOBILE_BOTTOM_NAV_CSS: Asset = asset!("/assets/mobile-bottom-nav.css");
+const ACCOUNT_EXPERIENCE_CSS: Asset = asset!("/assets/account-experience.css");
 
 #[cfg(feature = "server")]
 async fn database_readiness(
@@ -204,6 +205,7 @@ fn App() -> Element {
         // Load the scoped navigation rules before a client-side sign-in can
         // mount its controls; route-local loading can briefly expose 31px targets.
         document::Link { rel: "stylesheet", href: MOBILE_BOTTOM_NAV_CSS }
+        document::Link { rel: "stylesheet", href: ACCOUNT_EXPERIENCE_CSS }
         LocaleProvider { Router::<Route> {} }
     }
 }

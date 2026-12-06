@@ -7,8 +7,6 @@ use api::server_functions::profile_change_requests::{
 };
 use dioxus::prelude::*;
 
-const ACCOUNT_CSS: Asset = asset!("/assets/account-experience.css");
-
 #[component]
 pub fn AccountPage(user: User, profile: bool) -> Element {
     let locale = use_locale();
@@ -31,7 +29,6 @@ pub fn AccountPage(user: User, profile: bool) -> Element {
         )
     };
     rsx! {
-        document::Stylesheet { href: ACCOUNT_CSS }
         section { class: "et-account",
             header { class: "et-account__header",
                 span { class: "et-account__icon", "aria-hidden": "true",

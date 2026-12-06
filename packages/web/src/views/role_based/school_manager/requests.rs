@@ -3,8 +3,6 @@ use api::domain::PcrStatus;
 use api::server_functions::profile_change_requests::{decide_profile_change, get_pending_requests};
 use dioxus::prelude::*;
 
-const ACCOUNT_CSS: Asset = asset!("/assets/account-experience.css");
-
 #[component]
 pub fn PendingRequests() -> Element {
     let locale = use_locale();
@@ -36,7 +34,6 @@ pub fn PendingRequests() -> Element {
     });
 
     rsx! {
-        document::Stylesheet { href: ACCOUNT_CSS }
         section { class: "et-account", "aria-labelledby": "account-approvals-heading",
             div { class: "et-account__card", "data-testid": "profile-approvals",
                 div { class: "et-account__card-title",

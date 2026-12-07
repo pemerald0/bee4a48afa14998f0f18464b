@@ -87,11 +87,12 @@ for (const scenario of [
     await openParentRoute(page, LINKED_PARENT, scenario.locale, '/dashboard');
     const body = page.locator('body');
 
-    await expect(page.getByText('E2E Student A', { exact: true })).toBeVisible();
     if (scenario.locale === 'en') await expectSidebarRole(page, scenario.role);
     const home = page.getByTestId('parent-home');
     await expect(home.getByRole('heading', { name: scenario.homeTitle })).toBeVisible();
-    await expect(home.getByRole('button', { name: 'E2E Student A' })).toHaveAttribute('aria-pressed', 'true');
+    const selectedChild = home.getByRole('button', { name: 'E2E Student A', exact: true });
+    await expect(selectedChild).toBeVisible();
+    await expect(selectedChild).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByText(scenario.intro, { exact: true })).toBeVisible();
     await expect(page.getByText(scenario.gradeMissing, { exact: true })).toBeVisible();
     await expect(page.getByText(scenario.classCount, { exact: true })).toBeVisible();

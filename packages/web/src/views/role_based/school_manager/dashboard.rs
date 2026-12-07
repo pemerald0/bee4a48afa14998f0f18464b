@@ -115,18 +115,18 @@ pub fn SchoolManagerOverviewSection() -> Element {
                 div { class: "et-action-grid",
                     ManagerAction {
                         icon: "groups", section: "users",
-                        title: tr("School directory", "فهرست کاربران مدرسه"),
-                        description: tr("Add and manage accounts for teachers, students, and parents.", "حساب‌های معلمان، دانش‌آموزان و والدین را ایجاد و مدیریت کنید."),
+                        title: tr("School directory", "فهرست کاربران مدرسه").to_owned(),
+                        description: tr("Add and manage accounts for teachers, students, and parents.", "حساب‌های معلمان، دانش‌آموزان و والدین را ایجاد و مدیریت کنید.").to_owned(),
                     }
                     ManagerAction {
                         icon: "class", section: "classes",
-                        title: tr("Classes", "کلاس‌ها"),
-                        description: tr("Create classes and manage student enrollment.", "کلاس‌ها را ایجاد کنید و ثبت‌نام دانش‌آموزان را مدیریت کنید."),
+                        title: tr("Classes", "کلاس‌ها").to_owned(),
+                        description: tr("Create classes and manage student enrollment.", "کلاس‌ها را ایجاد کنید و ثبت‌نام دانش‌آموزان را مدیریت کنید.").to_owned(),
                     }
                     ManagerAction {
                         icon: "upload_file", section: "knowledge-submissions",
-                        title: tr("Knowledge submissions", "ارسال منابع دانشی"),
-                        description: tr("Submit school learning resources for review.", "منابع آموزشی مدرسه را برای بررسی ارسال کنید."),
+                        title: tr("Knowledge submissions", "ارسال منابع دانشی").to_owned(),
+                        description: tr("Submit school learning resources for review.", "منابع آموزشی مدرسه را برای بررسی ارسال کنید.").to_owned(),
                     }
                 }
             }
@@ -138,13 +138,13 @@ pub fn SchoolManagerOverviewSection() -> Element {
 fn ManagerAction(
     icon: &'static str,
     section: &'static str,
-    title: &'static str,
-    description: &'static str,
+    title: String,
+    description: String,
 ) -> Element {
     rsx! {
         Link {
             class: "et-action-card",
-            "aria-label": title,
+            "aria-label": title.clone(),
             to: crate::Route::DashboardSectionRoute { section: section.to_string() },
             div { class: "et-action-card-top",
                 span { class: "et-action-icon",

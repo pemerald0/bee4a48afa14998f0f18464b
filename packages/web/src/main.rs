@@ -207,7 +207,7 @@ fn App() -> Element {
         // mount its controls; route-local loading can briefly expose 31px targets.
         document::Link { rel: "stylesheet", href: MOBILE_BOTTOM_NAV_CSS }
         document::Link { rel: "stylesheet", href: ACCOUNT_EXPERIENCE_CSS }
-        document::Link { rel: "stylesheet", href: ROLE_HOME_CSS }
+        document::Stylesheet { href: ROLE_HOME_CSS }
         LocaleProvider { Router::<Route> {} }
     }
 }

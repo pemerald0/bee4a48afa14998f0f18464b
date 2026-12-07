@@ -83,9 +83,9 @@ test('teacher priority shows persisted grading workload and opens submissions @s
 test('student task summary opens the real assignment list @smoke @aurora @student', async ({ page }) => {
   await signIn(page, 'e2e-student-a@example.test');
   await expect(page.getByText('E2E Class A1', { exact: true }).first()).toBeVisible();
-  const summary = page.locator('.et-student-progress');
-  await expect(summary).toBeVisible();
-  await summary.locator('.et-student-progress__action').click();
+  const today = page.getByTestId('student-today');
+  await expect(today).toBeVisible();
+  await today.getByRole('button', { name: 'All assignments', exact: true }).click();
   await expect(page).toHaveURL(/\/dashboard\/assignments$/);
   await expect(page.getByText('E2E Assignment A1', { exact: true }).first()).toBeVisible();
 });
@@ -611,17 +611,13 @@ test('teacher create assignment fields are explicitly labeled, required, and key
   }
 });
 
-test('student learning journey reflects real assignment state and opens tasks @smoke @aurora @student', async ({ page }) => {
+test('student Today separates assigned work from saved grades @smoke @aurora @student', async ({ page }) => {
   await signIn(page, 'e2e-student-a@example.test');
-  const journey = page.locator('.et-play-quest');
-  await expect(journey).toBeVisible();
-  const bar = journey.getByRole('progressbar', { name: 'Assignment submission progress' });
-  await expect(bar).toHaveAttribute('aria-valuenow', /^\d+$/);
-  const progress = Number(await bar.getAttribute('aria-valuenow'));
-  expect(progress).toBeGreaterThanOrEqual(0);
-  expect(progress).toBeLessThanOrEqual(100);
-  await journey.getByRole('button', { name: 'Explore assignments' }).click();
-  await expect(page).toHaveURL(/\/dashboard\/assignments$/);
+  const today = page.getByTestId('student-today');
+  const priority = today.getByTestId('student-today-priority');
+  await expect(priority).toContainText('E2E Accessibility Pending');
+  await expect(priority).not.toContainText('E2E Assignment A1');
+  await expect(today.getByRole('region', { name: 'Feedback and grades' })).toContainText('E2E Assignment A1');
 });
 
 test('parent child selector updates a real scoped learning snapshot @smoke @aurora @parent', async ({ page }) => {

@@ -1,0 +1,96 @@
+.et-today {
+    display: grid;
+    gap: clamp(1rem, 2.8vw, 1.75rem);
+    max-inline-size: 74rem;
+    margin-inline: auto;
+    color: var(--et-color-text);
+}
+.et-today :is(h2,h3,h4,p,ul) { margin: 0; }
+.et-today__intro { display: grid; gap: .45rem; }
+.et-today__title { font-size: clamp(2rem, 5vw, 3.25rem); line-height: 1.12; font-weight: 800; }
+.et-today__intro > p:not(.et-today__eyebrow) { color: var(--et-color-text-muted); }
+.et-today__eyebrow { font-size: .83rem; font-weight: 750; color: var(--et-color-primary); }
+.et-today__hero {
+    isolation: isolate;
+    position: relative;
+    overflow: hidden;
+    min-block-size: 12rem;
+    border-radius: 1.5rem;
+    padding: clamp(1.2rem, 4vw, 2.25rem);
+    color: #fff;
+    background: linear-gradient(115deg, #211549 0%, #372064 58%, #4b2b85 100%);
+}
+.et-today__hero-body { display: grid; gap: .6rem; position: relative; z-index: 1; max-inline-size: 36rem; }
+.et-today__hero h3 { color: #fff; font-size: clamp(1.5rem, 4vw, 2.5rem); font-weight: 750; line-height: 1.16; overflow-wrap: anywhere; }
+.et-today__hero p { color: #eee6ff; overflow-wrap: anywhere; }
+.et-today__hero .et-today__eyebrow { color: #e0ccff; }
+.et-today__hero-status { justify-self: start; padding: .25rem .65rem; border: 1px solid #c5acee; border-radius: 999px; font-size: .83rem; }
+.et-today__orb {
+    position: absolute;
+    inset-block-start: 50%;
+    inset-inline-end: clamp(1rem, 7vw, 5rem);
+    transform: translateY(-50%) rotate(12deg);
+    aspect-ratio: 1;
+    inline-size: clamp(7rem, 17vw, 13rem);
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    border: 1px solid #b497ff56;
+    box-shadow: 0 0 0 1rem #b497ff18, 0 0 0 2rem #b497ff0d, inset 0 0 3rem #b497ff38;
+    color: #e4d1ff;
+    background: radial-gradient(circle, #b497ff55 0%, transparent 65%);
+    font-size: clamp(3rem, 9vw, 7rem);
+    pointer-events: none;
+}
+.et-today__section { min-inline-size: 0; display: grid; align-content: start; gap: .65rem; }
+.et-today__section h3 { font-size: clamp(1.12rem, 2vw, 1.4rem); font-weight: 750; }
+.et-today__section-heading { display: flex; gap: .45rem .8rem; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.et-today__followup { display: grid; gap: clamp(1rem, 2.8vw, 1.75rem); }
+@media (min-width: 76rem) {
+    .et-today__followup { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.et-today__list, .et-today__empty {
+    padding: 0;
+    list-style: none;
+    background: var(--et-color-surface);
+    border: 1px solid var(--et-color-border);
+    border-radius: 1rem;
+}
+.et-today .et-today__empty { color: var(--et-color-text-muted); padding: 1rem; }
+.et-today__row { padding: .8rem; display: flex; gap: .65rem; align-items: center; flex-wrap: wrap; min-inline-size: 0; }
+.et-today__row + .et-today__row { border-block-start: 1px solid var(--et-color-border); }
+.et-today__row-copy { flex: 1 1 9rem; min-inline-size: 0; overflow-wrap: anywhere; }
+.et-today__row-copy h4 { font-weight: 750; line-height: 1.25; }
+.et-today__row-copy p { color: var(--et-color-text-muted); font-size: .875rem; }
+.et-today__status { font-weight: 650; }
+.et-today__icon { color: var(--et-color-primary); border-radius: .8rem; background: var(--et-color-primary-soft); padding: .55rem; }
+.et-today__icon--overdue { color: var(--et-color-danger); background: var(--et-color-danger-soft); }
+.et-today__button {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+    max-inline-size: 100%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .4rem;
+    padding: .5rem .72rem;
+    border-radius: .75rem;
+    font-size: .88rem;
+    font-weight: 700;
+    color: var(--et-color-primary);
+    background: var(--et-color-primary-soft);
+    transition: background-color 130ms ease, box-shadow 130ms ease;
+}
+.et-today__button:hover { box-shadow: inset 0 0 0 1px currentColor; }
+.et-today__button:focus-visible, .et-today__title:focus-visible { outline: 2px solid var(--et-color-focus); outline-offset: 3px; }
+.et-today__button--hero { justify-self: start; margin-block-start: .35rem; color: #26154b; background: #fbf7ff; }
+.et-today__button--hero:focus-visible { outline-color: #fff; }
+.et-today__arrow { font-size: 1.13rem; }
+[dir="rtl"] .et-today__arrow { transform: scaleX(-1); }
+@media (max-width: 66rem) { .et-today__orb { opacity: .27; } }
+@media (max-width: 28rem) {
+    .et-today__row .et-today__button { margin-inline-start: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .et-today__button { transition: none; }
+}

@@ -153,10 +153,11 @@ test('student sees only persisted enrollment and assignment state @final @workfl
   await signInEnglish(page, 'e2e-student-a@example.test');
 
   await expect(page.getByText('E2E Class A1', { exact: true }).first()).toBeVisible();
-  // The baseline A1 custom assignment is deliberately Graded. A coherent
-  // fixture therefore keeps it out of Upcoming Assignments and exposes it in
-  // the persisted Grades view instead of pretending it is still pending.
-  await expect(page.getByText('E2E Assignment A1', { exact: true })).toHaveCount(0);
+  // Graded work is available as feedback, never placed in the work queue.
+  const today = page.getByTestId('student-today');
+  await expect(today.getByTestId('student-today-priority')).not.toContainText('E2E Assignment A1');
+  await expect(today.getByTestId('student-today-queue')).not.toContainText('E2E Assignment A1');
+  await expect(today.getByRole('region', { name: 'Feedback and grades' })).toContainText('E2E Assignment A1');
   await expect(page.getByText('E2E Class B1', { exact: true })).toHaveCount(0);
 
   await navigateWithIcon(page, 'grade');

@@ -209,7 +209,7 @@ pub fn StudentAssignments() -> Element {
 }
 
 /// Refresh only the currently mounted read-only view, never an open editor.
-fn use_assignment_focus_refresh(refresh: Callback<()>) {
+pub(super) fn use_assignment_focus_refresh(refresh: Callback<()>) {
     #[cfg(target_arch = "wasm32")]
     {
         use wasm_bindgen::{closure::Closure, JsCast};
@@ -262,7 +262,11 @@ fn use_assignment_focus_refresh(refresh: Callback<()>) {
 
 /// A mounted active view gets at most twelve automatic checks.
 /// Focus and explicit refresh remain available after that budget is used.
-fn use_assignment_status_poll(active: Memo<bool>, failed: Memo<bool>, refresh: Callback<()>) {
+pub(super) fn use_assignment_status_poll(
+    active: Memo<bool>,
+    failed: Memo<bool>,
+    refresh: Callback<()>,
+) {
     #[cfg(target_arch = "wasm32")]
     {
         use gloo_timers::callback::Timeout;
@@ -475,7 +479,7 @@ fn AssignmentSkeletonList() -> Element {
 }
 
 #[component]
-fn AssignmentDetailModal(
+pub(super) fn AssignmentDetailModal(
     assignment_id: String,
     presentation_state: StudentAssignmentPresentationState,
     on_close: EventHandler,
@@ -703,7 +707,7 @@ fn AssignmentDetails(
 }
 
 #[component]
-fn AssignmentWorkModal(
+pub(super) fn AssignmentWorkModal(
     assignment_id: String,
     on_close: EventHandler,
     on_saved: EventHandler,

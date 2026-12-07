@@ -99,9 +99,9 @@ test('parent academic assistance stays scoped to a real enabled route @smoke @au
   await expect(page).toHaveURL(/\/dashboard\/ai-chat$/);
 });
 
-test('manager primary action navigates to authorized user management @smoke @aurora @manager', async ({ page }) => {
+test('manager directory action navigates to authorized user management @smoke @aurora @manager', async ({ page }) => {
   await signIn(page, 'e2e-manager-a@example.test');
-  const firstAction = page.locator('.et-action-grid--manager .et-action-card').first();
+  const firstAction = page.getByTestId('school-manager-home').getByRole('link', { name: 'School directory', exact: true });
   await expect(firstAction).toBeVisible();
   await firstAction.click();
   await expect(page).toHaveURL(/\/dashboard\/users$/);
@@ -109,6 +109,7 @@ test('manager primary action navigates to authorized user management @smoke @aur
 
 test('admin retains three localized knowledge-review stages @smoke @aurora @admin', async ({ page }) => {
   await signIn(page, 'e2e-admin@example.test');
+  await page.goto('/dashboard/knowledge-assets');
   const steps = page.locator('.et-admin-process-steps > li');
   await expect(steps).toHaveCount(3);
 });

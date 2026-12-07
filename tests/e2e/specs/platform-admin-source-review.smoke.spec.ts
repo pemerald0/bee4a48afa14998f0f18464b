@@ -25,6 +25,7 @@ test.afterEach(() => {
 
 test('platform admin source storage failure is bounded product UI @smoke @final @workflow-truth', async ({ page }) => {
   await signInAdmin(page);
+  await page.goto('/dashboard/knowledge-assets');
 
   const assetCard = page.locator('article').filter({
     has: page.getByText('E2E Verified OCR Asset', { exact: true }),

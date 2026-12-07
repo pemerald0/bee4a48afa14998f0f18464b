@@ -127,7 +127,7 @@ async function completeQueuedVectorizationFixture(): Promise<void> {
 async function openAdminRoute(
   page: Page,
   locale: 'en' | 'fa',
-  path: '/dashboard' | '/dashboard/knowledge-audit' | '/dashboard/personalization',
+  path: '/dashboard/knowledge-assets' | '/dashboard/knowledge-audit' | '/dashboard/personalization',
 ): Promise<void> {
   await page.addInitScript((selectedLocale) => {
     localStorage.setItem('edutalent_locale', selectedLocale);
@@ -256,7 +256,7 @@ for (const scenario of [
   },
 ]) {
   test(`platform admin governance cards are readable and localized in ${scenario.locale} @smoke @final @platform-admin @i18n @workflow-truth`, async ({ page }) => {
-    await openAdminRoute(page, scenario.locale, '/dashboard');
+    await openAdminRoute(page, scenario.locale, '/dashboard/knowledge-assets');
     const body = page.locator('body');
 
     await expectSidebarRole(page, scenario.role);

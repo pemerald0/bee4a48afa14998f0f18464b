@@ -325,12 +325,14 @@ test('student and parent see the same persisted twenty-point grade @smoke @final
 
 test('platform admin sees the governed published asset inventory @final @workflows', async ({ page }) => {
   await signInEnglish(page, 'e2e-admin@example.test');
+  await page.goto('/dashboard/knowledge-assets');
 
   await expect(page.getByText('E2E Published Asset', { exact: true })).toBeVisible();
 });
 
 test('platform admin updates verified OCR in an accessible prefilled dialog @final @workflows', async ({ page }) => {
   await signInEnglish(page, 'e2e-admin@example.test');
+  await page.goto('/dashboard/knowledge-assets');
 
   const card = page
     .getByText('E2E Verified OCR Asset', { exact: true })

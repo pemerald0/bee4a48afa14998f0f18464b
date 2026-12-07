@@ -77,9 +77,10 @@ pub fn TeacherOverviewSection(on_navigate: EventHandler<String>) -> Element {
     let mut show_incomplete = use_signal(|| false);
 
     rsx! {
-        div { class: "et-page-stack",
-            header { class: "et-overview-intro",
-                h2 { class: "et-overview-title", "{locale.t(\"dashboard.overview\")}" }
+        div { class: "et-page-stack et-role-home et-role-home--teacher",
+            header { class: "et-overview-intro et-role-home__intro",
+                p { class: "et-role-home__eyebrow", "{locale.t(\"teacher.dashboard.eyebrow\")}" }
+                h2 { class: "et-overview-title", "{locale.t(\"teacher.dashboard.title\")}" }
                 p { class: "et-overview-copy", "{locale.t(\"teacher.dashboard.overview_intro\")}" }
             }
 
@@ -88,20 +89,24 @@ pub fn TeacherOverviewSection(on_navigate: EventHandler<String>) -> Element {
                 Some(Err(_)) => rsx! { div { class: "et-state-panel et-state-panel--error", "{locale.t(\"errors.generic_description\")}" } },
                 Some(Ok(value)) => rsx! {
                     div { class: "et-overview-metrics",
-                        section { class: "et-priority-panel", "aria-label": locale.t("dashboard.pending_grading"),
+                        section { class: "et-priority-panel et-role-home__hero", "aria-label": locale.t("dashboard.pending_grading"),
                             div { class: "et-priority-panel__eyebrow",
                                 span { class: "material-icons-outlined", "aria-hidden": "true", "task_alt" }
                                 span { "{locale.t(\"dashboard.pending_grading\")}" }
                             }
                             p { class: "et-priority-panel__value", "{value.pending_grading}" }
                             p { class: "et-priority-panel__description",
-                                "{locale.t(\"teachers.quick_actions.grade_submissions_desc\")}"
+                                if value.pending_grading == 0 {
+                                    "{locale.t(\"teacher.dashboard.grading_clear\")}"
+                                } else {
+                                    "{locale.t(\"teacher.dashboard.grading_waiting\")}"
+                                }
                             }
                             button {
                                 class: "et-priority-panel__action",
                                 r#type: "button",
                                 onclick: move |_| on_navigate.call("submissions".to_string()),
-                                span { "{locale.t(\"nav.grading\")}" }
+                                span { "{locale.t(\"teacher.dashboard.open_grading\")}" }
                                 span { class: "material-icons-outlined", "aria-hidden": "true", "arrow_forward" }
                             }
                         }
@@ -113,35 +118,9 @@ pub fn TeacherOverviewSection(on_navigate: EventHandler<String>) -> Element {
                 }
             }
 
-            section { class: "et-section",
+            section { class: "et-section et-teacher-home__report",
                 div { class: "et-section-heading",
-                    h3 { class: "et-section-title", "{locale.t(\"dashboard.quick_actions\")}" }
-                }
-                div { class: "grid grid-cols-1 md:grid-cols-3 gap-4",
-                    TeacherAction {
-                        icon: "grading".to_string(),
-                        title: locale.t("nav.grading"),
-                        description: locale.t("teachers.quick_actions.grade_submissions_desc"),
-                        on_click: move |_| on_navigate.call("submissions".to_string()),
-                    }
-                    TeacherAction {
-                        icon: "assignment".to_string(),
-                        title: locale.t("assignments.title"),
-                        description: locale.t("teachers.quick_actions.create_assignment_desc"),
-                        on_click: move |_| on_navigate.call("assignments".to_string()),
-                    }
-                    TeacherAction {
-                        icon: "library_books".to_string(),
-                        title: locale.t("teacher.knowledge_assets.title"),
-                        description: locale.t("teacher.knowledge_assets.description"),
-                        on_click: move |_| on_navigate.call("knowledge-assets".to_string()),
-                    }
-                }
-            }
-
-            section { class: "et-section",
-                div { class: "et-section-heading",
-                    h3 { class: "et-section-title", "{locale.t(\"assignments.title\")}" }
+                    h3 { class: "et-section-title et-role-home__heading", "{locale.t(\"teacher.dashboard.published_work\")}" }
                     button {
                         class: "et-inline-action",
                         r#type: "button",
@@ -195,6 +174,9 @@ pub fn TeacherOverviewSection(on_navigate: EventHandler<String>) -> Element {
                                         div { class: "et-play-report__fill", style: "width: {percent}%;" }
                                     }
                                 }
+                                if expected == 0 {
+                                    p { class: "et-play-report__hint", "{locale.t(\"teacher.dashboard.no_expected_work\")}" }
+                                }
                                 div {
                                     class: "et-play-report__filters",
                                     role: "group",
@@ -214,6 +196,7 @@ pub fn TeacherOverviewSection(on_navigate: EventHandler<String>) -> Element {
                                         "{locale.t(\"play.teacher.incomplete\")}"
                                     }
                                 }
+                                p { class: "et-play-report__hint", "{locale.t(\"teacher.dashboard.report_display_limit\")}" }
                                 if visible.is_empty() {
                                     p { class: "et-play-report__empty", "{locale.t(\"play.teacher.no_incomplete\")}" }
                                 } else {
@@ -231,6 +214,31 @@ pub fn TeacherOverviewSection(on_navigate: EventHandler<String>) -> Element {
                     }
                 }
             }
+            section { class: "et-section et-teacher-home__tools",
+                div { class: "et-section-heading",
+                    h3 { class: "et-section-title et-role-home__heading", "{locale.t(\"teacher.dashboard.tools\")}" }
+                }
+                div { class: "grid grid-cols-1 md:grid-cols-3 gap-4",
+                    TeacherAction {
+                        icon: "groups".to_string(),
+                        title: locale.t("classes.my_classes"),
+                        description: locale.t("teacher.dashboard.classes_description"),
+                        on_click: move |_| on_navigate.call("classes".to_string()),
+                    }
+                    TeacherAction {
+                        icon: "assignment".to_string(),
+                        title: locale.t("assignments.title"),
+                        description: locale.t("teacher.dashboard.assignments_description"),
+                        on_click: move |_| on_navigate.call("assignments".to_string()),
+                    }
+                    TeacherAction {
+                        icon: "library_books".to_string(),
+                        title: locale.t("teacher.knowledge_assets.title"),
+                        description: locale.t("teacher.knowledge_assets.description"),
+                        on_click: move |_| on_navigate.call("knowledge-assets".to_string()),
+                    }
+                }
+            }
         }
     }
 }
@@ -239,10 +247,17 @@ pub fn TeacherOverviewSection(on_navigate: EventHandler<String>) -> Element {
 fn TeacherAssignmentOverviewRow(assignment: TeacherAssignmentInfo) -> Element {
     let locale = use_locale();
     let submitted_label = locale.t("teachers.students.submitted_label");
-    let metadata = format!(
-        "{} · {}/{} {}",
-        assignment.class_name, assignment.submitted_count, assignment.total_count, submitted_label
-    );
+    let metadata = if assignment.progress_state.is_some() {
+        format!(
+            "{} · {}/{} {}",
+            assignment.class_name,
+            assignment.submitted_count,
+            assignment.total_count,
+            submitted_label
+        )
+    } else {
+        assignment.class_name.clone()
+    };
     let status_label = assignment_presentation_label(&assignment, locale.current());
     let due_date = format_product_date_text(&assignment.due_date, locale.current());
     let progress_percent = if assignment.progress_state.is_some() && assignment.total_count > 0 {

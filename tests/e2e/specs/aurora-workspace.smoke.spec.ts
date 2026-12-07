@@ -28,7 +28,7 @@ test('Aurora shell and shared role navigation render with the new visual contrac
   await signIn(page, 'e2e-manager-a@example.test');
 
   const sidebar = page.locator('.et-sidebar');
-  const hero = page.locator('.et-overview-intro');
+  const hero = page.getByTestId('school-manager-home').locator('.et-role-home__hero');
   await expect(sidebar).toHaveCSS('background-color', 'rgb(20, 24, 46)');
   await expect(sidebar).toHaveCSS('width', '276px');
   await expect(page.locator('.et-topbar-kicker')).toHaveText('Workspace');
@@ -54,7 +54,7 @@ test('Aurora mobile drawer keeps keyboard lifecycle and reduced-motion @smoke @a
   const open = page.getByRole('button', { name: 'Open navigation' });
   const sidebar = page.locator('.et-sidebar');
   await expect(open).toBeVisible();
-  await expect(page.locator('.et-overview-intro')).toHaveCSS('border-radius', '19px');
+  await expect(page.getByTestId('school-manager-home').locator('.et-role-home__hero')).toHaveCSS('border-radius', '19px');
 
   await open.click();
   await expect(sidebar).toHaveClass(/et-sidebar--mobile-open/);
@@ -92,9 +92,9 @@ test('student task summary opens the real assignment list @smoke @aurora @studen
 
 test('parent academic assistance stays scoped to a real enabled route @smoke @aurora @parent', async ({ page }) => {
   await signIn(page, 'e2e-parent-a@example.test');
-  await expect(page.getByText('E2E Student A', { exact: true })).toBeVisible();
-  const assistance = page.getByTestId('parent-home')
-    .getByRole('button', { name: 'Open academic AI chat', exact: true });
+  const home = page.getByTestId('parent-home');
+  await expect(home.getByRole('button', { name: 'E2E Student A', exact: true })).toBeVisible();
+  const assistance = home.getByRole('button', { name: 'Open academic AI chat', exact: true });
   await expect(assistance).toBeVisible();
   await assistance.click();
   await expect(page).toHaveURL(/\/dashboard\/ai-chat$/);
@@ -171,8 +171,8 @@ test('Persian manager directory uses RTL-aware filter and search affordances @sm
 
 test('manager overview explains actual work rather than release internals in EN and FA @smoke @aurora @i18n', async ({ page }) => {
   await signIn(page, 'e2e-manager-a@example.test');
-  const hero = page.locator('.et-overview-intro');
-  await expect(hero).toContainText('Manage your school community, classrooms, and learning resources in one place.');
+  const intro = page.getByTestId('school-manager-home').locator('.et-role-home__intro');
+  await expect(intro).toContainText('Review account changes, organize classes, and manage your school directory.');
   await expect(page.locator('body')).not.toContainText('production-backed workflows');
   await expect(page.locator('body')).not.toContainText('Synthetic activity');
 
@@ -183,7 +183,7 @@ test('manager overview explains actual work rather than release internals in EN 
   await expect(languageSwitcher).toBeVisible();
   await languageSwitcher.click();
   await expect.poll(() => page.evaluate(() => document.documentElement.dir)).toBe('rtl');
-  await expect(hero).toContainText('مدیریت کاربران، کلاس‌ها و منابع آموزشی مدرسه');
+  await expect(intro).toContainText('درخواست‌های تغییر حساب را بررسی کنید، کلاس‌ها را سامان دهید و فهرست کاربران مدرسه را مدیریت کنید.');
   await expect(page.locator('body')).not.toContainText('شاخص‌های ساختگی');
 });
 
@@ -626,10 +626,9 @@ test('parent child selector updates a real scoped learning snapshot @smoke @auro
   await signIn(page, 'e2e-parent-a@example.test');
   const family = page.locator('.et-play-family');
   await expect(family).toBeVisible();
-  // Keep the legacy parent overview's one exact visible child label. The
-  // selector and snapshot can still show the child's name with distinct copy.
-  await expect(page.getByText('E2E Student A', { exact: true })).toHaveCount(1);
   const student = family.getByRole('button', { name: 'E2E Student A', exact: true });
+  await expect(student).toHaveCount(1);
+  await expect(student).toBeVisible();
   await student.click();
   await expect(student).toHaveAttribute('aria-pressed', 'true');
   await expect(family.locator('.et-play-family__detail')).toContainText('E2E Student A');

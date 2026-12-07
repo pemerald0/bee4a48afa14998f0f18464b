@@ -36,7 +36,7 @@ test('teacher workspace prioritizes grading and opens assigned classes in mobile
   await testInfo.attach('teacher-home-fa', { body: await page.screenshot(), contentType: 'image/png' });
   await tools.getByRole('button', { name: /کلاس‌های من/ }).click();
   await expect(page).toHaveURL(/\/dashboard\/classes$/);
-  await expect(page.getByRole('heading', { name: 'کلاس‌های من', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'کلاس‌های من', exact: true, level: 2 })).toBeVisible();
 
   assertNoUnexpectedOrigins();
   assertNoConsoleErrors();

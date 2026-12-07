@@ -254,8 +254,9 @@ test('manager provisions Student Teacher Parent and guided publish persists @smo
   // The newly-created Parent authenticates and sees only the child linked by
   // the manager's provisioning transaction.
   await signIn(page, PARENT_EMAIL, parentPassword);
-  await expect(page.getByText('E2E PR1 Student', { exact: true })).toBeVisible();
-  await expect(page.getByText('E2E Student B', { exact: true })).toHaveCount(0);
+  const home = page.getByTestId('parent-home');
+  await expect(home.getByRole('button', { name: 'E2E PR1 Student', exact: true })).toBeVisible();
+  await expect(home.getByRole('button', { name: 'E2E Student B', exact: true })).toHaveCount(0);
 });
 
 test('manager Settings and Profile open distinct keyboard-accessible screens @smoke @workflow-truth @account', async ({ page }) => {

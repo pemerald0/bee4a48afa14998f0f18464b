@@ -143,6 +143,10 @@
     background: linear-gradient(116deg, var(--role-ink), var(--role-mid) 64%, var(--role-light));
     border-color: transparent;
 }
+.et-role-home--manager .et-feature-panel.et-role-home__hero { border-radius: 24px; }
+@media (max-width: 767px) {
+    .et-role-home--manager .et-feature-panel.et-role-home__hero { border-radius: 19px; }
+}
 .et-role-home .et-role-home__hero :is(.et-priority-panel__action,.et-feature-panel__action) {
     background: #fcf8ff;
     color: var(--role-action);

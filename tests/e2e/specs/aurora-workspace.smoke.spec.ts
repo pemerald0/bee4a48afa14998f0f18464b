@@ -93,9 +93,10 @@ test('student task summary opens the real assignment list @smoke @aurora @studen
 test('parent academic assistance stays scoped to a real enabled route @smoke @aurora @parent', async ({ page }) => {
   await signIn(page, 'e2e-parent-a@example.test');
   await expect(page.getByText('E2E Student A', { exact: true })).toBeVisible();
-  const assistance = page.locator('.et-feature-panel');
+  const assistance = page.getByTestId('parent-home')
+    .getByRole('button', { name: 'Open academic AI chat', exact: true });
   await expect(assistance).toBeVisible();
-  await assistance.locator('.et-feature-panel__action').click();
+  await assistance.click();
   await expect(page).toHaveURL(/\/dashboard\/ai-chat$/);
 });
 

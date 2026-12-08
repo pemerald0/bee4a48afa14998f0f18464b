@@ -55,6 +55,8 @@ for (const scenario of [
     locale: 'en' as const,
     dir: 'ltr',
     role: 'Parent',
+    homeTitle: 'Family overview',
+    openChat: 'Open academic AI chat',
     intro: 'Review your linked children, their classes, assignments, and recorded grades.',
     gradeMissing: 'Grade level not recorded',
     classCount: '1 class',
@@ -68,6 +70,8 @@ for (const scenario of [
     locale: 'fa' as const,
     dir: 'rtl',
     role: 'والد',
+    homeTitle: 'نمای کلی خانواده',
+    openChat: 'باز کردن گفت‌وگوی تحصیلی',
     intro: 'فرزندان متصل، کلاس‌ها، تکلیف‌ها و نمره‌های ثبت‌شده آن‌ها را مرور کنید.',
     gradeMissing: 'پایه تحصیلی ثبت نشده است',
     classCount: '1 کلاس',
@@ -78,12 +82,17 @@ for (const scenario of [
     emptyDescription: 'مدیریت مدرسه باید یک دانش‌آموز را به این حساب متصل کند تا اطلاعات تحصیلی نمایش داده شود.',
   },
 ]) {
-  test(`parent overview is finished EN/FA product chrome in ${scenario.locale} @smoke @final @parent @i18n @workflow-truth`, async ({ page }) => {
+  test(`parent overview is finished EN/FA product chrome in ${scenario.locale} @smoke @final @parent @i18n @workflow-truth`, async ({ page }, testInfo) => {
+    await page.setViewportSize(scenario.locale === 'fa' ? { width: 390, height: 844 } : { width: 1440, height: 960 });
     await openParentRoute(page, LINKED_PARENT, scenario.locale, '/dashboard');
     const body = page.locator('body');
 
-    await expect(page.getByText('E2E Student A', { exact: true })).toBeVisible();
-    await expectSidebarRole(page, scenario.role);
+    if (scenario.locale === 'en') await expectSidebarRole(page, scenario.role);
+    const home = page.getByTestId('parent-home');
+    await expect(home.getByRole('heading', { name: scenario.homeTitle })).toBeVisible();
+    const selectedChild = home.getByRole('button', { name: 'E2E Student A', exact: true });
+    await expect(selectedChild).toBeVisible();
+    await expect(selectedChild).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByText(scenario.intro, { exact: true })).toBeVisible();
     await expect(page.getByText(scenario.gradeMissing, { exact: true })).toBeVisible();
     await expect(page.getByText(scenario.classCount, { exact: true })).toBeVisible();
@@ -93,6 +102,10 @@ for (const scenario of [
       await expect(body).not.toContainText('Grade not recorded');
       await expect(body).not.toContainText('Grade level not recorded');
     }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    await testInfo.attach(`parent-home-${scenario.locale}`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
+    await home.getByRole('button', { name: scenario.openChat }).click();
+    await expect(page).toHaveURL(/\/dashboard\/ai-chat$/);
   });
 
   test(`parent children grades and assignments are localized in ${scenario.locale} @smoke @final @parent @i18n @workflow-truth`, async ({ page }) => {
@@ -172,7 +185,11 @@ for (const scenario of [
   });
 
   test(`parent no-child state is localized in ${scenario.locale} @smoke @final @parent @i18n @workflow-truth`, async ({ page }) => {
-    await openParentRoute(page, EMPTY_PARENT, scenario.locale, '/dashboard/children');
+    await openParentRoute(page, EMPTY_PARENT, scenario.locale, '/dashboard');
+    const home = page.getByTestId('parent-home');
+    await expect(home.getByText(scenario.emptyTitle, { exact: true })).toBeVisible();
+    await expect(home.getByRole('button', { name: scenario.openChat })).toHaveCount(0);
+    await page.goto('/dashboard/children');
     const body = page.locator('body');
 
     await expect(page.getByText(scenario.emptyTitle, { exact: true })).toBeVisible();

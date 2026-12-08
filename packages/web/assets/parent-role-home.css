@@ -1,0 +1,80 @@
+.et-role-home--parent .et-play-family {
+  --et-family-tint: light-dark(#fbf6ed, #2a251f);
+  --et-family-accent: light-dark(#7c4d27, #ffcd9e);
+  padding: clamp(1rem, 3vw, 2rem);
+  gap: 1rem;
+  background: linear-gradient(125deg, var(--et-family-tint), var(--et-color-surface) 74%);
+}
+
+.et-role-home--parent .et-parent-home__emblem {
+  display: inline-grid;
+  width: 2.625rem;
+  height: 2.625rem;
+  place-items: center;
+  flex-shrink: 0;
+  border-radius: .8rem;
+  background: light-dark(#f5e6d4, #392a20);
+  color: light-dark(#7c4d27, #ffcd9e);
+  font-size: 1.35rem;
+}
+
+.et-role-home--parent .et-play-family__tab,
+.et-role-home--parent .et-play-family__action {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
+.et-role-home--parent .et-play-family__tab .material-icons-outlined,
+.et-role-home--parent .et-play-family__action .material-icons-outlined,
+.et-role-home--parent .et-play-family__count .material-icons-outlined { font-size: 1.125rem; }
+.et-role-home--parent .et-play-family__tab--active {
+  background: var(--et-family-tint);
+  border-color: var(--et-family-accent);
+  color: var(--et-family-accent);
+}
+
+.et-role-home--parent .et-play-family__detail {
+  min-inline-size: 0;
+  background: var(--et-color-surface);
+}
+.et-role-home--parent .et-parent-home__student { min-inline-size: 0; overflow-wrap: anywhere; }
+.et-role-home--parent .et-play-family__count { margin-block-start: .5rem; font-size: .875rem; }
+.et-role-home--parent .et-play-family__action { justify-self: start; text-align: start; }
+.et-role-home--parent .et-play-family__action:focus-visible {
+  outline: 2px solid var(--et-color-primary);
+  outline-offset: 3px;
+  border-radius: .3rem;
+}
+[dir="rtl"] .et-role-home--parent .et-parent-home__arrow { transform: scaleX(-1); }
+
+.et-role-home--parent .et-parent-home__next,
+.et-role-home--parent .et-parent-home__next-grid { display: grid; gap: .875rem; }
+.et-role-home--parent .et-parent-home__next-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.et-role-home--parent :is(.et-parent-home__tile, .et-parent-home__empty) {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  min-inline-size: 0;
+  gap: .65rem;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  border: 1px solid var(--et-color-border);
+  border-radius: 1.125rem;
+  background: var(--et-color-surface);
+}
+.et-role-home--parent :is(.et-parent-home__tile h4, .et-parent-home__empty h3) {
+  font-size: 1rem;
+  font-weight: 750;
+  color: var(--et-color-text);
+}
+.et-role-home--parent :is(.et-parent-home__tile p, .et-parent-home__empty p) {
+  margin-block-start: .25rem;
+  color: var(--et-color-text-muted);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 39rem) {
+  .et-role-home--parent .et-parent-home__next-grid { grid-template-columns: minmax(0, 1fr); }
+}

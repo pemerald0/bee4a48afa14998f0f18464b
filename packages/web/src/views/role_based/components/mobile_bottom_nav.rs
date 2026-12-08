@@ -12,7 +12,12 @@ fn primary_mobile_items(user: &User, available: &[NavigationItem]) -> Vec<Naviga
         SystemRole::Teacher => &["overview", "classes", "assignments", "submissions"],
         SystemRole::Parent => &["overview", "children", "ai-chat", "reports"],
         SystemRole::SchoolManager => &["overview", "users", "classes", "knowledge-submissions"],
-        SystemRole::PlatformAdmin => &["knowledge-assets", "knowledge-audit", "personalization"],
+        SystemRole::PlatformAdmin => &[
+            "overview",
+            "knowledge-assets",
+            "knowledge-audit",
+            "personalization",
+        ],
     };
 
     preferred
@@ -173,7 +178,12 @@ mod tests {
                 .iter()
                 .map(|item| item.id.as_str())
                 .collect::<Vec<_>>(),
-            ["knowledge-assets", "knowledge-audit", "personalization"]
+            [
+                "overview",
+                "knowledge-assets",
+                "knowledge-audit",
+                "personalization"
+            ]
         );
     }
 }

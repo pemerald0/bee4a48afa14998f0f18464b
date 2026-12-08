@@ -86,7 +86,7 @@ function creationRoleTab(page: Page, role: CreationRole) {
 
 async function openUserCreation(page: Page): Promise<void> {
   await page.goto('/dashboard');
-  await actionWithIcon(page, 'groups').click();
+  await page.getByTestId('school-manager-home').getByRole('link', { name: 'School directory', exact: true }).click();
   await actionWithIcon(page, 'person_add').click();
   const roleTabs = page.getByRole('tab');
   await expect(roleTabs).toHaveCount(3);
@@ -254,8 +254,9 @@ test('manager provisions Student Teacher Parent and guided publish persists @smo
   // The newly-created Parent authenticates and sees only the child linked by
   // the manager's provisioning transaction.
   await signIn(page, PARENT_EMAIL, parentPassword);
-  await expect(page.getByText('E2E PR1 Student', { exact: true })).toBeVisible();
-  await expect(page.getByText('E2E Student B', { exact: true })).toHaveCount(0);
+  const home = page.getByTestId('parent-home');
+  await expect(home.getByRole('button', { name: 'E2E PR1 Student', exact: true })).toBeVisible();
+  await expect(home.getByRole('button', { name: 'E2E Student B', exact: true })).toHaveCount(0);
 });
 
 test('manager Settings and Profile open distinct keyboard-accessible screens @smoke @workflow-truth @account', async ({ page }) => {
@@ -288,7 +289,7 @@ test('knowledge storage unavailable state recovers and real PDF upload persists 
   expect(unavailable.ok()).toBeTruthy();
 
   await signIn(page, MANAGER_EMAIL);
-  await actionWithIcon(page, 'upload_file').click();
+  await page.getByTestId('school-manager-home').getByRole('link', { name: 'Knowledge submissions', exact: true }).click();
   await expect(page.getByText(/Knowledge storage is temporarily unavailable/i)).toBeVisible();
   await expect(page.getByLabel('PDF file *')).toBeDisabled();
 

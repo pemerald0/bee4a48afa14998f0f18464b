@@ -23,6 +23,7 @@ use api::server_functions::knowledge_functions::{
     publish_admin_knowledge_asset, QueueKnowledgeEmbeddingRequest,
 };
 use dioxus::prelude::*;
+use dioxus::router::Link;
 #[cfg(target_arch = "wasm32")]
 use gloo_timers::future::TimeoutFuture;
 
@@ -82,6 +83,7 @@ pub fn PlatformAdminDashboard(section: String) -> Element {
 
     if let Some(user) = current_user {
         let content = match section.as_str() {
+            "overview" => rsx! { PlatformOperationsHome {} },
             "knowledge-audit" => rsx! { PlatformKnowledgeAuditSection {} },
             "personalization" => rsx! { PlatformPersonalizationSection {} },
             "parent-updates" => rsx! { PlatformParentUpdatesSection {} },
@@ -98,6 +100,91 @@ pub fn PlatformAdminDashboard(section: String) -> Element {
         rsx! {
             div { class: "flex min-h-screen items-center justify-center", role: "status",
                 {admin_t("platform_admin.loading", locale)}
+            }
+        }
+    }
+}
+
+#[component]
+fn PlatformOperationsHome() -> Element {
+    let locale = use_locale().current();
+    let destinations = [
+        (
+            "knowledge-assets",
+            "library_books",
+            "platform_admin.home.review",
+            "platform_admin.home.review_detail",
+        ),
+        (
+            "knowledge-audit",
+            "policy",
+            "platform_admin.home.audit",
+            "platform_admin.home.audit_detail",
+        ),
+        (
+            "personalization",
+            "psychology",
+            "platform_admin.home.personalization",
+            "platform_admin.home.personalization_detail",
+        ),
+        (
+            "parent-updates",
+            "schedule_send",
+            "platform_admin.home.updates",
+            "platform_admin.home.updates_detail",
+        ),
+        (
+            "profile-approvals",
+            "manage_accounts",
+            "platform_admin.home.approvals",
+            "platform_admin.home.approvals_detail",
+        ),
+    ];
+
+    rsx! {
+        div { class: "et-role-home et-role-home--platform", "data-testid": "platform-operations-home",
+            header { class: "et-role-home__intro et-role-home__hero",
+                p { class: "et-role-home__eyebrow", {admin_t("platform_admin.home.eyebrow", locale)} }
+                h1 { class: "et-role-home__heading", {admin_t("platform_admin.home.heading", locale)} }
+                p { class: "max-w-2xl text-sm leading-relaxed sm:text-base",
+                    {admin_t("platform_admin.home.description", locale)}
+                }
+                div { class: "et-role-home__hero-actions",
+                    Link {
+                        to: crate::Route::DashboardSectionRoute { section: "knowledge-assets".to_owned() },
+                        class: "et-role-home__button",
+                        {admin_t("platform_admin.home.review_cta", locale)}
+                        span { class: "et-role-home__arrow material-icons-outlined", aria_hidden: "true", "arrow_forward" }
+                    }
+                }
+            }
+            section { class: "space-y-3", aria_labelledby: "platform-tools-heading",
+                h2 { id: "platform-tools-heading", class: "text-lg font-semibold",
+                    {admin_t("platform_admin.home.tools", locale)}
+                }
+                ul { class: "grid list-none gap-3 sm:grid-cols-2",
+                    for (section, icon, title, detail) in destinations {
+                        li { key: "{section}", class: "min-w-0",
+                            Link {
+                                to: crate::Route::DashboardSectionRoute { section: section.to_owned() },
+                                class: "et-ui-card group flex h-full min-h-28 gap-3 rounded-xl p-4 text-start outline-offset-4 transition-colors hover:border-indigo-400 focus-visible:outline-2 focus-visible:outline-indigo-500 motion-reduce:transition-none sm:p-5",
+                                span { class: "material-icons-outlined shrink-0 self-start rounded-lg bg-indigo-100 p-2 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-200", aria_hidden: "true", "{icon}" }
+                                span { class: "min-w-0 flex-1 space-y-1",
+                                    span { class: "block font-semibold", {admin_t(title, locale)} }
+                                    span { class: "block text-sm leading-relaxed text-gray-600 dark:text-gray-300", {admin_t(detail, locale)} }
+                                }
+                                span { class: "et-role-home__arrow material-icons-outlined shrink-0 self-center text-base text-gray-500 dark:text-gray-300", aria_hidden: "true", "arrow_forward" }
+                            }
+                        }
+                    }
+                }
+            }
+            aside { class: "et-ui-card flex gap-3 rounded-xl p-4 sm:p-5", aria_labelledby: "platform-scope-heading",
+                span { class: "material-icons-outlined shrink-0 text-gray-600 dark:text-gray-300", aria_hidden: "true", "verified_user" }
+                div { class: "min-w-0 space-y-1",
+                    h2 { id: "platform-scope-heading", class: "text-sm font-semibold", {admin_t("platform_admin.home.scope", locale)} }
+                    p { class: "text-sm leading-relaxed text-gray-600 dark:text-gray-300", {admin_t("platform_admin.home.scope_detail", locale)} }
+                }
             }
         }
     }

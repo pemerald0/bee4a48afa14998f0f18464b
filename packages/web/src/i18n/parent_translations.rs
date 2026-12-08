@@ -2,6 +2,22 @@ use super::Locale;
 
 pub(crate) fn parent_translation(key: &'static str, locale: Locale) -> Option<&'static str> {
     match (locale, key) {
+        (Locale::En, "parent.home.eyebrow") => Some("Family space"),
+        (Locale::Fa, "parent.home.eyebrow") => Some("فضای خانواده"),
+        (Locale::En, "parent.home.title") => Some("Family overview"),
+        (Locale::Fa, "parent.home.title") => Some("نمای کلی خانواده"),
+        (Locale::En, "parent.home.learning") => Some("Learning snapshot"),
+        (Locale::Fa, "parent.home.learning") => Some("خلاصه وضعیت تحصیلی"),
+        (Locale::En, "parent.home.learning_description") => Some("Select a child to see their grade level and class enrollment. Open Children for assignments and recorded grades."),
+        (Locale::Fa, "parent.home.learning_description") => Some("برای دیدن پایه تحصیلی و کلاس‌ها، فرزندتان را انتخاب کنید. تکلیف‌ها و نمره‌های ثبت‌شده در بخش فرزندان در دسترس‌اند."),
+        (Locale::En, "parent.home.selected_child") => Some("Selected child"),
+        (Locale::Fa, "parent.home.selected_child") => Some("فرزند انتخاب‌شده"),
+        (Locale::En, "parent.home.next") => Some("Stay connected"),
+        (Locale::Fa, "parent.home.next") => Some("در جریان بمانید"),
+        (Locale::En, "parent.home.notices") => Some("Notifications"),
+        (Locale::Fa, "parent.home.notices") => Some("اعلان‌ها"),
+        (Locale::En, "parent.home.notices_description") => Some("Open the bell in the top bar to check unread notices and any scheduled learning updates you’ve enabled."),
+        (Locale::Fa, "parent.home.notices_description") => Some("برای دیدن اعلان‌های خوانده‌نشده و گزارش‌های تحصیلی زمان‌بندی‌شده‌ای که فعال کرده‌اید، زنگولهٔ نوار بالا را باز کنید."),
         (Locale::En, "parent.dashboard.intro") => {
             Some("Review your linked children, their classes, assignments, and recorded grades.")
         }

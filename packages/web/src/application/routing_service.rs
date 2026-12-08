@@ -20,12 +20,8 @@ impl RoutingService {
         "/dashboard"
     }
 
-    pub fn default_dashboard_section(user: &User) -> &'static str {
-        if user.role == SystemRole::PlatformAdmin {
-            "knowledge-assets"
-        } else {
-            "overview"
-        }
+    pub fn default_dashboard_section(_user: &User) -> &'static str {
+        "overview"
     }
 
     pub fn canonical_dashboard_path(section: &str) -> String {
@@ -51,7 +47,11 @@ impl RoutingService {
             SystemRole::PlatformAdmin => {
                 matches!(
                     section,
-                    "knowledge-assets" | "knowledge-audit" | "personalization" | "parent-updates"
+                    "overview"
+                        | "knowledge-assets"
+                        | "knowledge-audit"
+                        | "personalization"
+                        | "parent-updates"
                 )
             }
             SystemRole::SchoolManager => match section {
@@ -169,13 +169,11 @@ impl RoutingService {
         let capabilities = PRODUCTION_PRODUCT_CAPABILITIES;
         let mut items = Vec::new();
 
-        if user.role != SystemRole::PlatformAdmin {
-            items.push(NavigationItem::section(
-                "overview",
-                locale.t("nav.overview"),
-                "grid_view",
-            ));
-        }
+        items.push(NavigationItem::section(
+            "overview",
+            locale.t("nav.overview"),
+            "grid_view",
+        ));
 
         match user.role {
             SystemRole::PlatformAdmin => {
@@ -493,9 +491,19 @@ mod tests {
             &platform,
             "personalization"
         ));
-        assert!(!RoutingService::can_access_dashboard_section(
+        assert!(RoutingService::can_access_dashboard_section(
             &platform, "overview"
         ));
+        assert_eq!(
+            RoutingService::default_dashboard_section(&platform),
+            "overview"
+        );
+        for role in [manager, teacher, student, parent] {
+            assert!(!RoutingService::can_access_dashboard_section(
+                &role,
+                "knowledge-audit"
+            ));
+        }
     }
 
     #[test]

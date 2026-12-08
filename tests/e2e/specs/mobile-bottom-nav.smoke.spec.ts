@@ -100,9 +100,13 @@ test('platform admin retains role-specific home and no manager shortcuts @smoke 
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page, 'e2e-admin@example.test');
   const bar = mobileNav(page);
-  await expect(bar.getByRole('button')).toHaveCount(3);
-  await expect(bar.locator('[aria-current="page"]')).toHaveCount(1);
+  await expect(bar.getByRole('button')).toHaveCount(4);
+  await expect(bar.getByRole('button', { name: 'Overview', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(bar.getByRole('button', { name: 'User Management' })).toHaveCount(0);
+  await bar.getByRole('button', { name: 'Knowledge audit', exact: true }).click();
+  await expect(page).toHaveURL(/\/dashboard\/knowledge-audit$/);
+  await bar.getByRole('button', { name: 'Overview', exact: true }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
 });
 
 test('mobile bottom navigation fits 320 to 430px, hides at tablet boundary @smoke @navigation @responsive', async ({ page }) => {

@@ -17,7 +17,7 @@ async function openAdminDashboard(page: Page, locale: 'en' | 'fa'): Promise<void
   });
   expect(login.ok(), 'platform admin session setup failed').toBeTruthy();
 
-  const response = await page.goto('/dashboard');
+  const response = await page.goto('/dashboard/knowledge-assets');
   expect(response === null || response.status() < 400).toBeTruthy();
   await expect.poll(() => page.evaluate(() => document.documentElement.lang)).toMatch(
     new RegExp(`^${locale}`, 'i'),

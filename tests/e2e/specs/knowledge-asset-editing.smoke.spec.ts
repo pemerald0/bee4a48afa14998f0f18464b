@@ -21,7 +21,7 @@ async function signIn(page: Page, locale: 'en' | 'fa' = 'en'): Promise<void> {
 }
 
 function actionWithIcon(page: Page, icon: string) {
-  return page.locator('button', {
+  return page.getByTestId('school-manager-home').getByRole('link').filter({
     has: page.locator('span.material-icons-outlined', {
       hasText: new RegExp(`^${icon}$`),
     }),
@@ -39,12 +39,15 @@ async function openKnowledgeManager(page: Page): Promise<void> {
 }
 
 async function openKnowledgeManagerResponsive(page: Page, locale: 'en' | 'fa'): Promise<void> {
-  const navigationAction = page.getByRole('button', { name: locale === 'fa' ? 'ارسال منابع دانشی' : 'Knowledge submissions', exact: true });
+  const name = locale === 'fa' ? 'ارسال منابع دانشی' : 'Knowledge submissions';
   if (await page.locator('.et-mobile-menu-button').isVisible()) {
     await page.locator('.et-mobile-menu-button').click();
-    await expect(navigationAction).toBeVisible();
+    const drawerAction = page.getByRole('button', { name, exact: true });
+    await expect(drawerAction).toBeVisible();
+    await drawerAction.click();
+  } else {
+    await page.getByTestId('school-manager-home').getByRole('link', { name, exact: true }).click();
   }
-  await navigationAction.click();
   await expect(
     page.getByRole('heading', {
       name: locale === 'fa' ? 'ویرایش منابع دانشی' : 'Manage existing assets',

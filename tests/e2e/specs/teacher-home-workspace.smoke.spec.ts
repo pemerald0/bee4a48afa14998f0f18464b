@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { expect, test } from '@playwright/test';
 import { enforceOfflineAllowlist, assertNoUnexpectedOrigins } from '../fixtures/network-policy';
 import { watchConsole, assertNoConsoleErrors } from '../fixtures/console-guard';
@@ -68,11 +69,30 @@ test('teacher activity combines class and submission filters @smoke @final @teac
   await dropdown.selectOption('E2E Empty Class A');
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText('E2E Guided Publish Draft');
-  await expect(aggregate).toHaveCount(0);
+  const databaseUrl = process.env.DATABASE_URL;
+  if (!databaseUrl) throw new Error('DATABASE_URL is required for the teacher activity fixture');
+  // The workflow-truth journey legitimately publishes this shared fixture between browser projects.
+  const lifecycle = execFileSync('psql', [databaseUrl, '-v', 'ON_ERROR_STOP=1', '-Atqc', `
+    SELECT status::text FROM assignments
+    WHERE id = 'f0000000-0000-0000-0000-0000000000a5' AND title = 'E2E Guided Publish Draft'
+  `], { encoding: 'utf8' }).trim();
+  expect(['Draft', 'Published']).toContain(lifecycle);
+  if (lifecycle === 'Published') {
+    await expect(aggregate).toHaveAttribute('aria-valuenow', '0');
+    await expect(report.locator('.et-play-report__total')).toHaveText('0 / 1');
+  } else {
+    await expect(aggregate).toHaveCount(0);
+  }
   await incomplete.click();
   await expect(incomplete).toHaveAttribute('aria-pressed', 'true');
-  await expect(report.getByRole('status')).toContainText(': 0.');
-  await expect(rows).toHaveCount(0);
+  if (lifecycle === 'Published') {
+    await expect(report.getByRole('status')).toContainText(': 1.');
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText('E2E Guided Publish Draft');
+  } else {
+    await expect(report.getByRole('status')).toContainText(': 0.');
+    await expect(rows).toHaveCount(0);
+  }
 
   await dropdown.selectOption('E2E Class A1');
   await expect(aggregate).toBeVisible();

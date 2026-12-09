@@ -86,6 +86,7 @@ for (const language of ['en', 'fa'] as const) {
     await expect(feedback).toContainText('E2E Assignment A1');
     await expect(waiting).toHaveCount(0);
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    await filters.evaluate((element) => element.scrollIntoView({ block: 'center' }));
     await info.attach(`student-activity-${language}-${info.project.name}`, {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
     });

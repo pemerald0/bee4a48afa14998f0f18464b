@@ -57,7 +57,7 @@ test('teacher activity combines class and submission filters @smoke @final @teac
   await page.goto('/dashboard');
   const report = page.locator('.et-teacher-home__report');
   const dropdown = report.getByLabel(mobile ? 'فیلتر بر اساس نام کلاس' : 'Filter by class name');
-  const incomplete = report.getByRole('button', { name: mobile ? 'تحویل‌نشده‌های کامل' : 'Not fully submitted' });
+  const incomplete = report.getByRole('button', { name: mobile ? 'تحویل کامل نشده' : 'Not fully submitted' });
   const all = report.getByRole('button', { name: mobile ? 'همهٔ تکلیف‌های بارگذاری‌شده' : 'All loaded assignments', exact: true });
   const aggregate = report.locator('.et-play-report__bar:not(.et-play-report__bar--small)');
   const rows = report.locator('.et-list-row');
@@ -76,6 +76,7 @@ test('teacher activity combines class and submission filters @smoke @final @teac
 
   await dropdown.selectOption('E2E Class A1');
   await expect(aggregate).toBeVisible();
+  await expect(report.locator('.et-play-report__total')).toHaveAttribute('dir', 'ltr');
   await expect(rows.first()).toBeVisible();
   await expect(rows.first()).toContainText('E2E Class A1');
   await expect(report).not.toContainText('E2E Guided Publish Draft');
@@ -83,6 +84,7 @@ test('teacher activity combines class and submission filters @smoke @final @teac
   expect(await report.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
 
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await report.locator('.et-teacher-home__controls').evaluate((element) => element.scrollIntoView({ block: 'center' }));
   await info.attach(`teacher-activity-${info.project.name}`, {
     body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
   });

@@ -168,7 +168,7 @@ pub fn TeacherOverviewSection(on_navigate: EventHandler<String>) -> Element {
                                         p { class: "et-play-report__hint et-play-report__scope", "{locale.t(\"play.teacher.scope\")}" }
                                     }
                                     if expected > 0 {
-                                        strong { class: "et-play-report__total", "{submitted} / {expected}" }
+                                        bdi { class: "et-play-report__total", dir: "ltr", "{submitted} / {expected}" }
                                     }
                                 }
                                 if expected > 0 {
@@ -221,7 +221,13 @@ pub fn TeacherOverviewSection(on_navigate: EventHandler<String>) -> Element {
                                     "{locale.t(\"teacher.dashboard.report_display_limit\")}"
                                 }
                                 if visible.is_empty() {
-                                    p { class: "et-play-report__empty", "{locale.t(\"teacher.dashboard.no_matches\")}" }
+                                    p { class: "et-play-report__empty",
+                                        if show_incomplete() {
+                                            "{locale.t(\"play.teacher.no_incomplete\")}"
+                                        } else {
+                                            "{locale.t(\"teacher.dashboard.no_matches\")}"
+                                        }
+                                    }
                                 } else {
                                     div { class: "et-panel",
                                         for assignment in visible {

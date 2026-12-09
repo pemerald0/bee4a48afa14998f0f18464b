@@ -38,7 +38,7 @@ pub(crate) fn supplemental_translation(key: &'static str, locale: Locale) -> Opt
         (Locale::En, "play.teacher.all") => Some("All loaded assignments"),
         (Locale::Fa, "play.teacher.all") => Some("همهٔ تکلیف‌های بارگذاری‌شده"),
         (Locale::En, "play.teacher.incomplete") => Some("Not fully submitted"),
-        (Locale::Fa, "play.teacher.incomplete") => Some("تحویل‌نشده‌های کامل"),
+        (Locale::Fa, "play.teacher.incomplete") => Some("تحویل کامل نشده"),
         (Locale::En, "play.teacher.no_incomplete") => Some("No incomplete published assignments among the loaded subset. Other assignments may exist."),
         (Locale::Fa, "play.teacher.no_incomplete") => Some("در بین تکلیف‌های بارگذاری‌شده، تکلیف منتشرشده‌ای با ارسال ناقص پیدا نشد؛ ممکن است تکلیف‌های دیگری وجود داشته باشد."),
 

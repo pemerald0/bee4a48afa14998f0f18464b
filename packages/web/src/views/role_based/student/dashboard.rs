@@ -60,9 +60,18 @@ enum TodayModal {
     Work(String),
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum TodayActivity {
+    All,
+    ToDo,
+    Waiting,
+    Feedback,
+}
+
 #[component]
 pub fn StudentOverviewSection(on_navigate: EventHandler<String>) -> Element {
     let locale = use_locale();
+    let mut activity = use_signal(|| TodayActivity::All);
     let mut modal = use_signal(|| None::<TodayModal>);
     let mut return_focus = use_signal(|| None::<String>);
     let mut refreshing = use_signal(|| true);
@@ -143,6 +152,13 @@ pub fn StudentOverviewSection(on_navigate: EventHandler<String>) -> Element {
                     let queue = attention_queue(items);
                     let waiting = items.iter().rev().filter(|row| row.presentation_state == StudentAssignmentPresentationState::Submitted);
                     let graded = items.iter().rev().filter(|row| row.presentation_state == StudentAssignmentPresentationState::Graded);
+                    let active = activity();
+                    let tabs = [
+                        (TodayActivity::All, "student.today.activity_all", "apps", None),
+                        (TodayActivity::ToDo, "student.today.activity_todo", "assignment", Some(queue.len())),
+                        (TodayActivity::Waiting, "student.today.activity_waiting", "schedule", Some(waiting.clone().count())),
+                        (TodayActivity::Feedback, "student.today.activity_feedback", "chat_bubble_outline", Some(graded.clone().count())),
+                    ];
                     rsx! {
                         section {
                             class: "et-today__hero",
@@ -179,6 +195,30 @@ pub fn StudentOverviewSection(on_navigate: EventHandler<String>) -> Element {
                             }
                             div { class: "et-today__orb", "aria-hidden": "true", "✦" }
                         }
+                        section { class: "et-today__activity", "aria-labelledby": "student-today-activity",
+                            div { class: "et-today__activity-copy",
+                                h3 { id: "student-today-activity", "{locale.t(\"student.today.activity\")}" }
+                                p { "{locale.t(\"student.today.activity_hint\")}" }
+                            }
+                            div { class: "et-today__activity-options", role: "group",
+                                "aria-labelledby": "student-today-activity",
+                                for (filter, label, icon, count) in tabs {
+                                    button { class: "et-today__activity-option", r#type: "button",
+                                        "aria-describedby": count.map(|_| format!("{icon}-activity-count")),
+                                        "aria-pressed": if active == filter { "true" } else { "false" },
+                                        "aria-controls": "student-today-activity-results",
+                                        onclick: move |_| activity.set(filter),
+                                        span { class: "material-icons-outlined", "aria-hidden": "true", "{icon}" }
+                                        span { class: "et-today__activity-label", "{locale.t(label)}" }
+                                        if let Some(count) = count {
+                                            strong { class: "et-today__activity-count", id: "{icon}-activity-count", "aria-hidden": "true", "{count}" }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        div { class: "et-today__activity-results", id: "student-today-activity-results",
+                        if matches!(active, TodayActivity::All | TodayActivity::ToDo) {
                         section { class: "et-today__section", "aria-labelledby": "student-today-more",
                             div { class: "et-today__section-heading",
                                 h3 { id: "student-today-more", "{locale.t(\"student.today.more_work\")}" }
@@ -188,7 +228,7 @@ pub fn StudentOverviewSection(on_navigate: EventHandler<String>) -> Element {
                             }
                             if queue.len() > 1 {
                                 ul { class: "et-today__list", "data-testid": "student-today-queue",
-                                    for item in queue.iter().skip(1).take(5) {
+                                    for item in queue.iter().skip(1).take(if active == TodayActivity::All { 5 } else { queue.len() }) {
                                         TodayRow { key: "{item.id}", item: (**item).clone(), on_open: open }
                                     }
                                 }
@@ -196,12 +236,15 @@ pub fn StudentOverviewSection(on_navigate: EventHandler<String>) -> Element {
                                 p { class: "et-today__empty", "{locale.t(\"student.today.no_more_work\")}" }
                             }
                         }
-                        div { class: "et-today__followup",
+                        }
+                        if active != TodayActivity::ToDo {
+                        div { class: if active == TodayActivity::All { "et-today__followup" } else { "et-today__activity-results" },
+                            if matches!(active, TodayActivity::All | TodayActivity::Waiting) {
                             section { class: "et-today__section", "aria-labelledby": "student-today-waiting",
                                 h3 { id: "student-today-waiting", "{locale.t(\"student.today.waiting\")}" }
                                 if waiting.clone().next().is_some() {
                                     ul { class: "et-today__list",
-                                        for item in waiting.take(3) {
+                                        for item in waiting.take(if active == TodayActivity::All { 3 } else { items.len() }) {
                                             TodayRow { key: "{item.id}", item: item.clone(), on_open: open }
                                         }
                                     }
@@ -209,6 +252,8 @@ pub fn StudentOverviewSection(on_navigate: EventHandler<String>) -> Element {
                                     p { class: "et-today__empty", "{locale.t(\"student.today.no_waiting\")}" }
                                 }
                             }
+                            }
+                            if matches!(active, TodayActivity::All | TodayActivity::Feedback) {
                             section { class: "et-today__section", "aria-labelledby": "student-today-feedback",
                                 div { class: "et-today__section-heading",
                                     h3 { id: "student-today-feedback", "{locale.t(\"student.today.feedback\")}" }
@@ -218,7 +263,7 @@ pub fn StudentOverviewSection(on_navigate: EventHandler<String>) -> Element {
                                 }
                                 if graded.clone().next().is_some() {
                                     ul { class: "et-today__list",
-                                        for item in graded.take(3) {
+                                        for item in graded.take(if active == TodayActivity::All { 3 } else { items.len() }) {
                                             TodayRow { key: "{item.id}", item: item.clone(), on_open: open }
                                         }
                                     }
@@ -226,6 +271,9 @@ pub fn StudentOverviewSection(on_navigate: EventHandler<String>) -> Element {
                                     p { class: "et-today__empty", "{locale.t(\"student.today.no_feedback\")}" }
                                 }
                             }
+                        }
+                        }
+                        }
                         }
                     }
                 }

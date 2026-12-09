@@ -2,6 +2,18 @@ use super::Locale;
 
 pub(crate) fn student_translation(key: &'static str, locale: Locale) -> Option<&'static str> {
     match (locale, key) {
+        (Locale::En, "student.today.activity") => Some("Your work at a glance"),
+        (Locale::Fa, "student.today.activity") => Some("نمای کلی تکلیف‌های شما"),
+        (Locale::En, "student.today.activity_hint") => Some("Choose a view to find what you need."),
+        (Locale::Fa, "student.today.activity_hint") => Some("برای پیدا کردن تکلیف موردنظر، یک بخش را انتخاب کنید."),
+        (Locale::En, "student.today.activity_all") => Some("All activity"),
+        (Locale::Fa, "student.today.activity_all") => Some("همهٔ موارد"),
+        (Locale::En, "student.today.activity_todo") => Some("To do"),
+        (Locale::Fa, "student.today.activity_todo") => Some("برای انجام"),
+        (Locale::En, "student.today.activity_waiting") => Some("In review"),
+        (Locale::Fa, "student.today.activity_waiting") => Some("در حال بررسی"),
+        (Locale::En, "student.today.activity_feedback") => Some("Feedback"),
+        (Locale::Fa, "student.today.activity_feedback") => Some("بازخورد"),
         (Locale::En, "submission.files.reuse_title") => Some("Reuse accepted originals"),
         (Locale::Fa, "submission.files.reuse_title") => Some("استفاده دوباره از فایل‌های پذیرفته‌شده"),
         (Locale::En, "submission.files.reuse_help") => Some("Select files to include in this new attempt. Previous accepted work stays unchanged."),

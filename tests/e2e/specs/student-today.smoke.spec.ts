@@ -13,6 +13,11 @@ const cases = {
     feedbackAction: 'View feedback: E2E Assignment A1',
     receipt: 'View submission: E2E Authorization Submission A',
     waiting: 'Waiting for feedback',
+    activity: 'Your work at a glance',
+    all: 'All activity',
+    todo: 'To do',
+    inReview: 'In review',
+    feedbackFilter: 'Feedback',
   },
   fa: {
     direction: 'rtl',
@@ -23,6 +28,11 @@ const cases = {
     feedbackAction: 'دیدن بازخورد: E2E Assignment A1',
     receipt: 'دیدن تکلیف ارسالی: E2E Authorization Submission A',
     waiting: 'در انتظار بازخورد',
+    activity: 'نمای کلی تکلیف‌های شما',
+    all: 'همهٔ موارد',
+    todo: 'برای انجام',
+    inReview: 'در حال بررسی',
+    feedbackFilter: 'بازخورد',
   },
 };
 
@@ -58,6 +68,34 @@ for (const language of ['en', 'fa'] as const) {
     await info.attach(`student-today-${language}-${info.project.name}`, {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
     });
+
+    const filters = today.getByRole('group', { name: cases[language].activity });
+    const all = filters.getByRole('button', { name: cases[language].all, exact: true });
+    const inReview = filters.getByRole('button', { name: cases[language].inReview, exact: true });
+    const feedback = today.getByRole('region', { name: cases[language].feedback });
+    const waiting = today.getByRole('region', { name: cases[language].waiting });
+    await expect(all).toHaveAttribute('aria-pressed', 'true');
+    await inReview.focus();
+    await page.keyboard.press('Enter');
+    await expect(inReview).toBeFocused();
+    await expect(inReview).toHaveAttribute('aria-pressed', 'true');
+    await expect(waiting).toContainText('E2E Authorization Submission A');
+    await expect(feedback).toHaveCount(0);
+    await expect(queue).toHaveCount(0);
+    await filters.getByRole('button', { name: cases[language].feedbackFilter, exact: true }).click();
+    await expect(feedback).toContainText('E2E Assignment A1');
+    await expect(waiting).toHaveCount(0);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    await filters.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+    await info.attach(`student-activity-${language}-${info.project.name}`, {
+      body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
+    });
+    await filters.getByRole('button', { name: cases[language].todo, exact: true }).click();
+    await expect(queue).toBeVisible();
+    await expect(feedback).toHaveCount(0);
+    await all.click();
+    await expect(feedback).toBeVisible();
+    await expect(waiting).toBeVisible();
 
     await page.setViewportSize({ width: 320, height: 800 });
     expect(await today.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBeTruthy();

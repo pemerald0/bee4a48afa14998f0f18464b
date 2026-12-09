@@ -94,3 +94,45 @@
 @media (prefers-reduced-motion: reduce) {
     .et-today__button { transition: none; }
 }
+
+.et-today__activity {
+    display: grid;
+    gap: .85rem;
+    padding: clamp(.85rem, 2vw, 1.3rem);
+    border: 1px solid var(--et-color-border);
+    border-radius: 1.25rem;
+    background: var(--et-color-surface);
+}
+.et-today__activity-copy { display: grid; gap: .25rem; }
+.et-today__activity-copy h3 { font-size: 1.15rem; font-weight: 750; }
+.et-today__activity-copy p { font-size: .875rem; color: var(--et-color-text-muted); }
+.et-today__activity-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+.et-today__activity-option {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: .35rem;
+    min-block-size: 4.35rem;
+    min-inline-size: 0;
+    border: 1px solid var(--et-color-border);
+    border-radius: .85rem;
+    padding: .55rem .65rem;
+    text-align: start;
+    background: var(--et-color-surface);
+    color: var(--et-color-text);
+    cursor: pointer;
+    transition: background-color 140ms ease, border-color 140ms ease;
+}
+.et-today__activity-option > .material-icons-outlined { grid-area: 1 / 1; font-size: 1.3rem; color: var(--et-color-primary); }
+.et-today__activity-label { grid-column: 1 / -1; font-size: .86rem; font-weight: 700; overflow-wrap: anywhere; }
+.et-today__activity-count { grid-area: 1 / 2; font-size: 1rem; font-variant-numeric: tabular-nums; }
+.et-today__activity-option[aria-pressed="true"] { color: var(--et-color-primary); background: var(--et-color-primary-soft); border-color: currentColor; }
+.et-today__activity-option:hover { border-color: var(--et-color-primary); }
+.et-today__activity-option:focus-visible { outline: 2px solid var(--et-color-focus); outline-offset: 2px; }
+.et-today__activity-results { display: grid; gap: clamp(1rem, 2.8vw, 1.75rem); min-inline-size: 0; }
+@media (min-width: 38rem) {
+    .et-today__activity-options { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .et-today__activity-option { transition: none; }
+}

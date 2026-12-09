@@ -75,6 +75,7 @@ pub fn TeacherOverviewSection(on_navigate: EventHandler<String>) -> Element {
     let stats = use_resource(move || async move { get_teacher_dashboard_stats().await });
     let assignments = use_resource(move || async move { get_teacher_assignments().await });
     let mut show_incomplete = use_signal(|| false);
+    let mut class_filter = use_signal(String::new);
 
     rsx! {
         div { class: "et-page-stack et-role-home et-role-home--teacher",
@@ -135,7 +136,13 @@ pub fn TeacherOverviewSection(on_navigate: EventHandler<String>) -> Element {
                     Some(Ok(items)) => {
                         // Aggregate only published assignments with a real student-facing
                         // progress state; drafts do not imply submissions are expected.
-                        let published = items.iter().filter(|item| item.progress_state.is_some());
+                        let mut classes = items.iter().map(|item| item.class_name.as_str())
+                            .filter(|name| !name.trim().is_empty()).collect::<Vec<_>>();
+                        classes.sort_unstable();
+                        classes.dedup();
+                        let selection = class_filter();
+                        let scoped = items.iter().filter(|item| selection.is_empty() || item.class_name == selection);
+                        let published = scoped.clone().filter(|item| item.progress_state.is_some());
                         let expected: i64 = published.clone().map(|item| item.total_count.max(0)).sum();
                         let submitted: i64 = published.map(|item| {
                             item.submitted_count.max(0).min(item.total_count.max(0))
@@ -146,8 +153,9 @@ pub fn TeacherOverviewSection(on_navigate: EventHandler<String>) -> Element {
                                 && item.total_count > 0
                                 && item.submitted_count < item.total_count
                         };
-                        let visible = items.iter()
-                            .filter(|item| !show_incomplete() || incomplete(item))
+                        let filtered = scoped.filter(|item| !show_incomplete() || incomplete(item));
+                        let match_count = filtered.clone().count();
+                        let visible = filtered
                             .take(5)
                             .cloned()
                             .collect::<Vec<_>>();
@@ -177,28 +185,43 @@ pub fn TeacherOverviewSection(on_navigate: EventHandler<String>) -> Element {
                                 if expected == 0 {
                                     p { class: "et-play-report__hint", "{locale.t(\"teacher.dashboard.no_expected_work\")}" }
                                 }
-                                div {
-                                    class: "et-play-report__filters",
-                                    role: "group",
-                                    "aria-label": locale.t("play.teacher.filters"),
-                                    button {
-                                        class: if !show_incomplete() { "et-play-report__filter et-play-report__filter--active" } else { "et-play-report__filter" },
-                                        r#type: "button",
-                                        "aria-pressed": if !show_incomplete() { "true" } else { "false" },
-                                        onclick: move |_| show_incomplete.set(false),
-                                        "{locale.t(\"play.teacher.all\")}"
+                                div { class: "et-teacher-home__controls",
+                                    div { class: "et-teacher-home__class-control",
+                                        label { r#for: "teacher-activity-class", "{locale.t(\"teacher.dashboard.class_filter\")}" }
+                                        select { id: "teacher-activity-class", value: "{selection}",
+                                            onchange: move |event| class_filter.set(event.value()),
+                                            option { value: "", "{locale.t(\"teacher.dashboard.all_classes\")}" }
+                                            for name in classes {
+                                                option { key: "{name}", value: "{name}", dir: "auto", "{name}" }
+                                            }
+                                        }
                                     }
-                                    button {
-                                        class: if show_incomplete() { "et-play-report__filter et-play-report__filter--active" } else { "et-play-report__filter" },
-                                        r#type: "button",
-                                        "aria-pressed": if show_incomplete() { "true" } else { "false" },
-                                        onclick: move |_| show_incomplete.set(true),
-                                        "{locale.t(\"play.teacher.incomplete\")}"
+                                    div {
+                                        class: "et-play-report__filters",
+                                        role: "group",
+                                        "aria-label": locale.t("play.teacher.filters"),
+                                        button {
+                                            class: if !show_incomplete() { "et-play-report__filter et-play-report__filter--active" } else { "et-play-report__filter" },
+                                            r#type: "button",
+                                            "aria-pressed": if !show_incomplete() { "true" } else { "false" },
+                                            onclick: move |_| show_incomplete.set(false),
+                                            "{locale.t(\"play.teacher.all\")}"
+                                        }
+                                        button {
+                                            class: if show_incomplete() { "et-play-report__filter et-play-report__filter--active" } else { "et-play-report__filter" },
+                                            r#type: "button",
+                                            "aria-pressed": if show_incomplete() { "true" } else { "false" },
+                                            onclick: move |_| show_incomplete.set(true),
+                                            "{locale.t(\"play.teacher.incomplete\")}"
+                                        }
                                     }
                                 }
-                                p { class: "et-play-report__hint", "{locale.t(\"teacher.dashboard.report_display_limit\")}" }
+                                p { class: "et-play-report__hint", role: "status",
+                                    "{locale.t(\"teacher.dashboard.matches\")}: {match_count}. "
+                                    "{locale.t(\"teacher.dashboard.report_display_limit\")}"
+                                }
                                 if visible.is_empty() {
-                                    p { class: "et-play-report__empty", "{locale.t(\"play.teacher.no_incomplete\")}" }
+                                    p { class: "et-play-report__empty", "{locale.t(\"teacher.dashboard.no_matches\")}" }
                                 } else {
                                     div { class: "et-panel",
                                         for assignment in visible {

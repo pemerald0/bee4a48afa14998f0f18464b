@@ -5,6 +5,14 @@ pub(crate) fn teacher_dashboard_translation(
     locale: Locale,
 ) -> Option<&'static str> {
     match (locale, key) {
+        (Locale::En, "teacher.dashboard.class_filter") => Some("Filter by class name"),
+        (Locale::Fa, "teacher.dashboard.class_filter") => Some("فیلتر بر اساس نام کلاس"),
+        (Locale::En, "teacher.dashboard.all_classes") => Some("All classes"),
+        (Locale::Fa, "teacher.dashboard.all_classes") => Some("همهٔ کلاس‌ها"),
+        (Locale::En, "teacher.dashboard.matches") => Some("Matching assignments"),
+        (Locale::Fa, "teacher.dashboard.matches") => Some("تکلیف‌های مطابق فیلتر"),
+        (Locale::En, "teacher.dashboard.no_matches") => Some("No assignments match these filters."),
+        (Locale::Fa, "teacher.dashboard.no_matches") => Some("هیچ تکلیفی با این فیلترها پیدا نشد."),
         (Locale::En, "teacher.dashboard.eyebrow") => Some("Teaching workspace"),
         (Locale::Fa, "teacher.dashboard.eyebrow") => Some("فضای کاری معلم"),
         (Locale::En, "teacher.dashboard.title") => Some("Your teaching dashboard"),

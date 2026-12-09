@@ -162,3 +162,45 @@
     .et-role-home .et-priority-panel__action { transition: none; }
     .et-role-home .et-priority-panel__action:hover { transform: none; }
 }
+
+.et-teacher-home__controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: .85rem 1.15rem;
+    padding: .85rem;
+    border: 1px solid var(--et-color-border);
+    border-radius: 1rem;
+    background: var(--et-color-surface);
+}
+.et-teacher-home__class-control {
+    display: grid;
+    flex: 1 1 12rem;
+    gap: .35rem;
+    min-inline-size: 0;
+    max-inline-size: 22rem;
+}
+.et-teacher-home__class-control label {
+    font-size: .82rem;
+    font-weight: 700;
+    color: var(--et-color-text);
+}
+.et-teacher-home__class-control select {
+    min-block-size: 44px;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    border: 1px solid var(--et-color-border);
+    border-radius: .72rem;
+    padding: .45rem .65rem;
+    background: var(--et-color-surface);
+    color: var(--et-color-text);
+    text-overflow: ellipsis;
+    font-size: .9rem;
+}
+.et-teacher-home__controls .et-play-report__filter {
+    min-block-size: 44px;
+}
+.et-teacher-home__class-control select:focus-visible {
+    outline: 2px solid var(--et-color-focus);
+    outline-offset: 2px;
+}

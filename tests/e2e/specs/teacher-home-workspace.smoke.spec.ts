@@ -41,3 +41,57 @@ test('teacher workspace prioritizes grading and opens assigned classes in mobile
   assertNoUnexpectedOrigins();
   assertNoConsoleErrors();
 });
+
+test('teacher activity combines class and submission filters @smoke @final @teacher @mobile @rtl', async ({ page }, info) => {
+  await enforceOfflineAllowlist(page);
+  watchConsole(page);
+  const mobile = info.project.name === 'mobile-chromium';
+  await page.addInitScript((locale) => localStorage.setItem('edutalent_locale', locale), mobile ? 'fa' : 'en');
+  await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 960 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+
+  const login = await page.context().request.post('/api/auth/login', {
+    data: { email: 'e2e-teacher-a@example.test', password: 'e2e-password' },
+  });
+  expect(login.ok()).toBeTruthy();
+  await page.goto('/dashboard');
+  const report = page.locator('.et-teacher-home__report');
+  const dropdown = report.getByLabel(mobile ? 'فیلتر بر اساس نام کلاس' : 'Filter by class name');
+  const incomplete = report.getByRole('button', { name: mobile ? 'تحویل‌نشده‌های کامل' : 'Not fully submitted' });
+  const all = report.getByRole('button', { name: mobile ? 'همهٔ تکلیف‌های بارگذاری‌شده' : 'All loaded assignments', exact: true });
+  const aggregate = report.locator('.et-play-report__bar:not(.et-play-report__bar--small)');
+  const rows = report.locator('.et-list-row');
+
+  await expect(page.locator('html')).toHaveAttribute('dir', mobile ? 'rtl' : 'ltr');
+  await expect(dropdown.locator('option')).toHaveCount(3);
+  await expect(aggregate).toBeVisible();
+  await dropdown.selectOption('E2E Empty Class A');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText('E2E Guided Publish Draft');
+  await expect(aggregate).toHaveCount(0);
+  await incomplete.click();
+  await expect(incomplete).toHaveAttribute('aria-pressed', 'true');
+  await expect(report.getByRole('status')).toContainText(': 0.');
+  await expect(rows).toHaveCount(0);
+
+  await dropdown.selectOption('E2E Class A1');
+  await expect(aggregate).toBeVisible();
+  await expect(rows.first()).toBeVisible();
+  await expect(rows.first()).toContainText('E2E Class A1');
+  await expect(report).not.toContainText('E2E Guided Publish Draft');
+  await expect(incomplete).toHaveAttribute('aria-pressed', 'true');
+  expect(await report.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await info.attach(`teacher-activity-${info.project.name}`, {
+    body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
+  });
+
+  await all.click();
+  await dropdown.selectOption('');
+  await expect(all).toHaveAttribute('aria-pressed', 'true');
+  await expect(dropdown).toHaveValue('');
+  await expect(report).toContainText('E2E Guided Publish Draft');
+  assertNoUnexpectedOrigins();
+  assertNoConsoleErrors();
+});

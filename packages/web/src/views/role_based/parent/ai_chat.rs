@@ -23,6 +23,31 @@ struct ChatTurn {
     as_of: String,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ActivityMode {
+    All,
+    Chat,
+    Updates,
+}
+
+impl ActivityMode {
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "parent.ai.activity_all",
+            Self::Chat => "parent.ai.activity_chat",
+            Self::Updates => "parent.ai.activity_updates",
+        }
+    }
+
+    fn shows_chat(self) -> bool {
+        self != Self::Updates
+    }
+
+    fn shows_updates(self) -> bool {
+        self != Self::Chat
+    }
+}
+
 enum TranscriptItem<'a> {
     Scheduled(usize, &'a ParentScheduledMessage),
     Interactive(u64, &'a ChatTurn),
@@ -167,6 +192,7 @@ pub fn ParentAcademicChatSection() -> Element {
 #[component]
 fn ChildConversation(child_id: String) -> Element {
     let locale = use_locale();
+    let mut mode = use_signal(|| ActivityMode::All);
     let mut question = use_signal(String::new);
     let mut messages = use_signal(Vec::<ChatTurn>::new);
     let mut interactive_busy = use_signal(|| false);
@@ -236,7 +262,7 @@ fn ChildConversation(child_id: String) -> Element {
 
     let submit_child_id = child_id.clone();
     let mut send = move || {
-        if pending().is_some() || interactive_busy() || !consented {
+        if !mode().shows_chat() || pending().is_some() || interactive_busy() || !consented {
             return;
         }
         let current_question = question().trim().to_string();
@@ -273,8 +299,10 @@ fn ChildConversation(child_id: String) -> Element {
                 }
             }
             pending.set(None);
-            if let Some(element) = composer() {
-                let _ = element.set_focus(true).await;
+            if mode().shows_chat() {
+                if let Some(element) = composer() {
+                    let _ = element.set_focus(true).await;
+                }
             }
         });
     };
@@ -283,7 +311,11 @@ fn ChildConversation(child_id: String) -> Element {
     let current_messages = messages();
     let pending_question = pending();
     let is_pending = pending_question.is_some();
-    let is_empty = current_messages.is_empty() && !is_pending && scheduled_count == 0;
+    let selected = mode();
+    let show_chat = selected.shows_chat();
+    let show_updates = selected.shows_updates();
+    let chat_empty = current_messages.is_empty() && !is_pending;
+    let is_empty = (!show_chat || chat_empty) && (!show_updates || scheduled_count == 0);
     let reveal_new_schedule = current_messages.is_empty() && !is_pending;
     let message_offset = next_message().saturating_sub(current_messages.len() as u64);
     let pref_child_id = child_id.clone();
@@ -303,9 +335,30 @@ fn ChildConversation(child_id: String) -> Element {
     transcript.sort_by_cached_key(TranscriptItem::timestamp);
 
     rsx! {
-        div { class: "et-parent-chat__conversation",
+        div { class: "et-parent-chat__activity",
+            p { id: "et-parent-chat-activity-label", "{locale.t(\"parent.ai.activity\")}" }
+            div {
+                class: "et-parent-chat__activity-controls",
+                role: "group",
+                "aria-labelledby": "et-parent-chat-activity-label",
+                for option in [ActivityMode::All, ActivityMode::Chat, ActivityMode::Updates] {
+                    button {
+                        key: "{option.label()}",
+                        r#type: "button",
+                        "aria-pressed": if selected == option { "true" } else { "false" },
+                        "aria-controls": "et-parent-chat-activity-panel",
+                        onclick: move |_| mode.set(option),
+                        "{locale.t(option.label())}"
+                        if option == ActivityMode::Updates && update_feed.is_some() {
+                            span { class: "et-parent-chat__activity-count", "{scheduled_count}" }
+                        }
+                    }
+                }
+            }
+        }
+        div { id: "et-parent-chat-activity-panel", class: "et-parent-chat__conversation",
             if let Some(status) = update_feed {
-                if status.school_schedule_enabled || status.enabled {
+                if show_updates && (status.school_schedule_enabled || status.enabled) {
                     div { class: "et-parent-chat__subscription",
                         label {
                             input {
@@ -340,7 +393,7 @@ fn ChildConversation(child_id: String) -> Element {
                     }
                 }
             }
-            if !consented && (saved_interactive.is_some() || interactive_override().is_some()) {
+            if show_chat && !consented && (saved_interactive.is_some() || interactive_override().is_some()) {
                 div { class: "et-parent-chat__consent", "data-testid": "parent-chat-opt-in",
                     div {
                         strong { "{locale.t(\"parent.ai.enable\")}" }
@@ -366,8 +419,9 @@ fn ChildConversation(child_id: String) -> Element {
                         TranscriptItem::Scheduled(index, update) => rsx! { article {
                             key: "scheduled-{update.id}",
                             class: "et-parent-chat__message et-parent-chat__message--scheduled",
+                            hidden: !show_updates,
                             onmounted: move |_| {
-                                if index + 1 == scheduled_count && reveal_new_schedule {
+                                if show_updates && index + 1 == scheduled_count && reveal_new_schedule {
                                     reveal_latest_turn();
                                 }
                             },
@@ -386,7 +440,8 @@ fn ChildConversation(child_id: String) -> Element {
                         TranscriptItem::Interactive(number, turn) => rsx! { article {
                         key: "question-{number}",
                         class: "et-parent-chat__message",
-                        onmounted: move |_| { reveal_latest_turn(); },
+                        hidden: !show_chat,
+                        onmounted: move |_| { if show_chat { reveal_latest_turn(); } },
                         p { class: "et-parent-chat__bubble", dir: "auto", "{turn.question}" }
                         div { class: "et-parent-chat__reply",
                             span { class: "et-parent-chat__reply-mark", SparkIcon {} }
@@ -402,7 +457,8 @@ fn ChildConversation(child_id: String) -> Element {
                     }
                 }
                 if let Some(outgoing) = pending_question {
-                    div { class: "et-parent-chat__message", onmounted: move |_| { reveal_latest_turn(); },
+                    div { class: "et-parent-chat__message", hidden: !show_chat,
+                        onmounted: move |_| { if show_chat { reveal_latest_turn(); } },
                         p { class: "et-parent-chat__bubble", dir: "auto", "{outgoing}" }
                         p { class: "et-parent-chat__loading", role: "status",
                             span { class: "et-parent-chat__loading-dot", "aria-hidden": "true" }
@@ -411,7 +467,13 @@ fn ChildConversation(child_id: String) -> Element {
                     }
                 }
             }
-            if is_empty {
+            if !show_chat && is_empty && update_feed.is_some() {
+                p { class: "et-parent-chat__updates-empty", role: "status", "{locale.t(\"parent.ai.activity_empty_updates\")}" }
+            }
+            if !show_chat && feed_status.as_ref().is_none() {
+                p { class: "et-parent-chat__updates-empty", role: "status", "{locale.t(\"common.loading\")}" }
+            }
+            if show_chat && is_empty {
                 div { class: "et-parent-chat__welcome",
                     span { class: "et-parent-chat__mark", SparkIcon {} }
                     p { class: "et-parent-chat__welcome-title", "{locale.t(\"parent.ai.welcome\")}" }
@@ -444,6 +506,7 @@ fn ChildConversation(child_id: String) -> Element {
         }
         form {
             class: "et-parent-chat__composer",
+            hidden: !show_chat,
             "data-testid": "parent-chat-composer",
             "data-chat-consent": if consented { "enabled" } else if saved_interactive.is_some() || interactive_override().is_some() { "disabled" } else { "unknown" },
             onsubmit: move |event| {

@@ -2529,3 +2529,51 @@
   .et-play-quest__action, .et-play-quest__fill, .et-play-report__fill { transition: none !important; }
   .et-play-quest__action:hover, .et-play-quest__action:active { transform: none !important; }
 }
+
+/* Child-scoped activity filters stay reachable above the scrolling transcript. */
+.et-parent-chat__activity { flex: none; margin-block-end: 8px; min-inline-size: 0; }
+.et-parent-chat__activity > p { margin-block: 0 5px; font-size: .77rem; font-weight: 650; color: var(--et-color-text-muted); }
+.et-parent-chat__activity-controls {
+  display: grid;
+  grid-template-columns: minmax(0, .58fr) minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--et-color-border);
+  border-radius: 13px;
+  background: var(--et-color-surface-subtle);
+}
+.et-parent-chat__activity-controls button {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-content: center;
+  align-items: center;
+  gap: 2px 6px;
+  min-block-size: 44px;
+  min-inline-size: 0;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--et-color-text);
+  font-size: .77rem;
+  font-weight: 650;
+  line-height: 1.27;
+  text-align: center;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.et-parent-chat__activity-controls button:hover { border-color: var(--et-color-border-strong); }
+.et-parent-chat__activity-controls button[aria-pressed="true"] {
+  border-color: var(--et-color-primary);
+  color: var(--et-color-primary);
+  background: var(--et-color-surface);
+}
+.et-parent-chat__activity-count {
+  padding: 1px 5px;
+  border-radius: 999px;
+  border: 1px solid var(--et-color-border-strong);
+  font-variant-numeric: tabular-nums;
+}
+.et-parent-chat__updates-empty { margin-block: 10px; padding: 18px 12px; color: var(--et-color-text-muted); text-align: center; }
+.et-parent-chat :is(.et-parent-chat__composer, .et-parent-chat__message)[hidden] { display: none; }

@@ -96,3 +96,68 @@ test('Parent can find an automatic update in notifications and chat and revoke f
   expect((await unrelatedFeed).ok()).toBeTruthy();
   await expect(page.getByRole('log')).not.toContainText('Synthetic parent update for School B.');
 });
+
+test('Parent activity filters stored updates without resetting the draft or fetching data @smoke @parent', async ({ page }, testInfo) => {
+  await signIn(page, 'e2e-parent-b@example.test', 'fa');
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto('/dashboard/ai-chat');
+  await page.getByRole('combobox', { name: 'دانش‌آموز' }).selectOption({ label: 'E2E Student B' });
+
+  const activity = page.getByRole('group', { name: 'فعالیت‌های این دانش‌آموز' });
+  const all = activity.getByRole('button', { name: 'همه', exact: true });
+  const chat = activity.getByRole('button', { name: 'گفت‌وگوی هوش مصنوعی', exact: true });
+  const updates = activity.getByRole('button', { name: /گزارش‌های مدرسه\s*1/ });
+  const composer = page.getByRole('textbox', { name: 'پرسش شما' });
+  const storedUpdate = page.getByText('Synthetic parent update for School B.', { exact: true });
+
+  await expect(all).toHaveAttribute('aria-pressed', 'true');
+  await expect(storedUpdate).toBeVisible();
+  await expect(updates).toBeVisible();
+  const scopedRequests: string[] = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith('/api/parent/')) scopedRequests.push(path);
+  });
+
+  const draft = 'این پرسش هنوز ارسال نشده است';
+  await composer.fill(draft);
+  await updates.focus();
+  await page.keyboard.press('Space');
+  await expect(updates).toBeFocused();
+  await expect(updates).toHaveAttribute('aria-pressed', 'true');
+  await expect(all).toHaveAttribute('aria-pressed', 'false');
+  await expect(storedUpdate).toBeVisible();
+  await expect(composer).toBeHidden();
+  const fit = await activity.evaluate(el => ({
+    client: el.clientWidth,
+    scroll: el.scrollWidth,
+    left: el.getBoundingClientRect().left,
+    right: el.getBoundingClientRect().right,
+  }));
+  expect(fit.scroll).toBeLessThanOrEqual(fit.client);
+  expect(fit.left).toBeGreaterThanOrEqual(0);
+  expect(fit.right).toBeLessThanOrEqual(320);
+  // The unchanged shared RTL notification control rounds one pixel outside at 320px.
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
+  await testInfo.attach('parent-activity-school-updates-mobile-fa', {
+    body: await page.screenshot({ animations: 'disabled' }),
+    contentType: 'image/png',
+  });
+
+  await chat.click();
+  await expect(chat).toHaveAttribute('aria-pressed', 'true');
+  await expect(storedUpdate).toBeHidden();
+  await expect(composer).toHaveValue(draft);
+  await all.click();
+  await expect(storedUpdate).toBeVisible();
+  await expect(composer).toHaveValue(draft);
+  expect(scopedRequests).toEqual([]);
+
+  await signIn(page, 'e2e-parent-a@example.test', 'fa');
+  await page.goto('/dashboard/ai-chat');
+  await page.getByRole('combobox', { name: 'دانش‌آموز' }).selectOption({ label: 'E2E Student A' });
+  await expect(all).toHaveAttribute('aria-pressed', 'true');
+  await activity.getByRole('button', { name: /گزارش‌های مدرسه\s*0/ }).click();
+  await expect(page.getByText('هنوز گزارشی از مدرسه برای این دانش‌آموز ذخیره نشده است.')).toBeVisible();
+  await expect(storedUpdate).toHaveCount(0);
+});

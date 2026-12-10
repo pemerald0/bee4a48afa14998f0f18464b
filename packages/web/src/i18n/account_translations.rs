@@ -46,6 +46,11 @@ pub(crate) fn account_translation(key: &'static str, locale: Locale) -> Option<&
         "account.approvals.saved" => ("Decision saved.", "تصمیم ثبت شد."),
         "account.approvals.error" => ("The decision could not be saved. Refresh and try again.", "ثبت تصمیم ممکن نشد. صفحه را تازه کنید و دوباره تلاش کنید."),
         "account.approvals.load_error" => ("Requests could not be loaded.", "بارگذاری درخواست‌ها ممکن نشد."),
+        "account.approvals.filter_heading" => ("Filter by changed field", "فیلتر بر اساس اطلاعات تغییرکرده"),
+        "account.approvals.filter_hint" => ("A request can appear in more than one category.", "هر درخواست ممکن است در چند دسته دیده شود."),
+        "account.approvals.filter_all" => ("All pending", "همهٔ درخواست‌های منتظر بررسی"),
+        "account.approvals.showing" => ("Showing requests", "درخواست‌های نمایش‌داده‌شده"),
+        "account.approvals.filter_empty" => ("No pending requests match this field. Choose another filter to keep reviewing.", "درخواست منتظر بررسی برای این مورد وجود ندارد. برای ادامه فیلتر دیگری انتخاب کنید."),
         _ => return None,
     };
     Some(if locale == Locale::Fa { fa } else { en })

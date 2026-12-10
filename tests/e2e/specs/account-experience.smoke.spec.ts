@@ -64,7 +64,7 @@ test('Profile and Settings stay separate on mobile and remember language @smoke 
   await testInfo.attach('profile-desktop', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
 });
 
-test('A profile change stays pending until reviewed by the school manager @smoke @account @workflow-truth', async ({ page }) => {
+test('A profile change stays pending until reviewed by the school manager @smoke @account @workflow-truth', async ({ page }, info) => {
   await signIn(page, 'e2e-parent-empty@example.test');
   await page.goto('/dashboard/profile');
   const profile = page.getByTestId('account-profile');
@@ -86,7 +86,30 @@ test('A profile change stays pending until reviewed by the school manager @smoke
 
   await signIn(page, 'e2e-manager-a@example.test');
   await page.goto('/dashboard/profile-approvals');
-  const pending = page.getByTestId('profile-approvals').getByRole('article').filter({ hasText: requestedName });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const approvals = page.getByTestId('profile-approvals');
+  const pending = approvals.getByRole('article').filter({ hasText: requestedName });
+  const filters = approvals.getByRole('group', { name: 'Filter by changed field' });
+  const all = filters.getByRole('button', { name: /^All pending/ });
+  const email = filters.getByRole('button', { name: /^Sign-in email/ });
+  const phone = filters.getByRole('button', { name: /^Phone number/ });
+  const name = filters.getByRole('button', { name: /^Full name/ });
+  await expect(all).toHaveAttribute('aria-pressed', 'true');
+  await email.focus();
+  await page.keyboard.press('Enter');
+  await expect(email).toBeFocused();
+  await expect(email).toHaveAttribute('aria-pressed', 'true');
+  await expect(pending).toHaveCount(0);
+  await phone.click();
+  await expect(phone).toHaveAttribute('aria-pressed', 'true');
+  await expect(pending).toBeVisible();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await info.attach('approval-queue-phone-filter-mobile', { body: await page.screenshot(), contentType: 'image/png' });
+  await name.click();
+  await expect(pending).toBeVisible();
+  await all.click();
+  await expect(all).toHaveAttribute('aria-pressed', 'true');
+  expect(await approvals.evaluate(e => e.scrollWidth <= e.clientWidth + 1)).toBeTruthy();
   await expect(pending).toBeVisible();
   await expect(pending.getByText('Remove phone number and disable sign-in with it', { exact: true })).toBeVisible();
   // Decline so this test leaves the fixture's original identity and sign-in unchanged.

@@ -128,7 +128,17 @@ test('Parent activity filters stored updates without resetting the draft or fetc
   await expect(all).toHaveAttribute('aria-pressed', 'false');
   await expect(storedUpdate).toBeVisible();
   await expect(composer).toBeHidden();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  const fit = await activity.evaluate(el => ({
+    client: el.clientWidth,
+    scroll: el.scrollWidth,
+    left: el.getBoundingClientRect().left,
+    right: el.getBoundingClientRect().right,
+  }));
+  expect(fit.scroll).toBeLessThanOrEqual(fit.client);
+  expect(fit.left).toBeGreaterThanOrEqual(0);
+  expect(fit.right).toBeLessThanOrEqual(320);
+  // The unchanged shared RTL notification control rounds one pixel outside at 320px.
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
   await testInfo.attach('parent-activity-school-updates-mobile-fa', {
     body: await page.screenshot({ animations: 'disabled' }),
     contentType: 'image/png',

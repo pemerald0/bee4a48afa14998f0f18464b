@@ -53,7 +53,7 @@ WORKFLOW_POLICY_RE = re.compile(
 DB_RE = re.compile(
     r"^(?:migrations/|packages/api/migration/|"
     r"scripts/ci/(?:apply_migrations|verify_knowledge_schema|"
-    r"verify_knowledge_security|verify_transaction_scoped_rls|"
+    r"verify_knowledge_security|verify_transaction_scoped_rls|verify_password_recovery|"
     r"configure_database_role)\.(?:sh|py))"
 )
 API_DATA_RE = re.compile(
@@ -62,8 +62,10 @@ API_DATA_RE = re.compile(
 AUTH_RE = re.compile(
     r"^(?:packages/api/(?:endpoint_authorization_manifest\.psv|src/(?:middleware/(?:auth|authorization|endpoint_authorization).*|"
     r".*(?:authorized|authorization|permission|capability).*\.rs))|"
+    r"packages/api/src/password_recovery\.rs|"
+    r"scripts/ci/verify_password_recovery\.sh|"
     r"scripts/ci/.*(?:authorization|rls|security).*|"
-    r"packages/web/src/.*(?:login|auth|role_guard|session).*)"
+    r"packages/web/src/.*(?:login|auth|role_guard|session|password_recovery).*)"
 )
 AI_GATEWAY_RE = re.compile(
     r"^(?:packages/api/src/.*ai_gateway.*|deploy/production/.*ai.*gateway.*|"
@@ -124,7 +126,7 @@ BROWSER_HARNESS_RE = re.compile(
     r"^(?:tests/e2e/|scripts/ci/(?:run_browser_e2e|run_browser_smoke|run_browser_final|reset_browser_fixture_db|verify_browser_harness)\.sh)"
 )
 BROWSER_BEHAVIOR_RE = re.compile(
-    r"^packages/web/src/.*(?:login|routing|navigation|sidebar|header|form|modal|dialog|drawer|popover|auth|session).*"
+    r"^packages/web/src/.*(?:login|routing|navigation|sidebar|header|form|modal|dialog|drawer|popover|auth|session|password_recovery).*"
 )
 API_LOGIC_RE = re.compile(r"^packages/api/(?:src/|Cargo\.toml)")
 GENERIC_EXECUTABLE_SUFFIXES = {

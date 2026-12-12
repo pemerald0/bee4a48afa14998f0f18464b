@@ -198,7 +198,16 @@ pub async fn auth_middleware(
 }
 
 fn bypass_session_middleware(path: &str) -> bool {
-    matches!(path, LOGIN_PATH | LOGOUT_PATH | FIRST_LOGIN_PATH)
+    matches!(
+        path,
+        LOGIN_PATH
+            | LOGOUT_PATH
+            | FIRST_LOGIN_PATH
+            | "/api/auth/recovery"
+            | "/api/auth/recovery/send"
+            | "/api/auth/recovery/verify"
+            | "/api/auth/recovery/complete"
+    )
 }
 
 fn refresh_rejection_invalidates_session(status: u16) -> bool {
@@ -373,12 +382,18 @@ async fn token_user_id(state: &AppState, token: &str) -> Result<String, SessionV
         .validate_jwt_token(token)
         .await
         .map_err(map_token_validation_error)?;
-    state
+    let (user_id, _) = state
         .services
         .supabase_service
         .extract_user_from_token(&claims)
-        .map(|(user_id, _)| user_id)
-        .map_err(map_token_validation_error)
+        .map_err(map_token_validation_error)?;
+    crate::password_recovery::session_current(
+        state,
+        &user_id,
+        claims.get("iat").and_then(serde_json::Value::as_i64),
+    )
+    .await?;
+    Ok(user_id)
 }
 
 fn map_token_validation_error(error: AppError) -> SessionValidationError {

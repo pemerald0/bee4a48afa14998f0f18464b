@@ -34,6 +34,8 @@ pub mod error;
 #[cfg(feature = "server")]
 pub mod first_login;
 #[cfg(feature = "server")]
+pub mod password_recovery;
+#[cfg(feature = "server")]
 pub mod handlers;
 #[cfg(feature = "server")]
 pub mod middleware;

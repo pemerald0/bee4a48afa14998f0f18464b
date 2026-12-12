@@ -287,6 +287,69 @@ pub struct ChangePasswordRequest {
     new_password: String,
 }
 
+/// Rotation requires the owner's password as well as a canonical session.
+pub(crate) async fn enroll_recovery_code(
+    state: &AppState,
+    user: &UserInfo,
+    password: &str,
+    digest: Vec<u8>,
+) -> Result<(), AuthFailure> {
+    if password.is_empty() || password.len() > 1024 {
+        return Err(invalid_credentials());
+    }
+    let id = uuid::Uuid::parse_str(&user.id).map_err(|_| invalid_credentials())?;
+    let key = account_rate_key(id);
+    check_login_limit(&key).await?;
+    let (_, email) = account_for_alias(state, &user.email.to_ascii_lowercase(), false)
+        .await?
+        .filter(|(candidate, _)| *candidate == id)
+        .ok_or_else(invalid_credentials)?;
+    let config = &state.supabase_config;
+    let url = format!(
+        "{}/auth/v1/token?grant_type=password",
+        config.url.trim_end_matches('/')
+    );
+    let response = state
+        .services
+        .http_client
+        .post(url)
+        .header("apikey", &config.publishable_key)
+        .json(&serde_json::json!({"email":email,"password":password}))
+        .timeout(std::time::Duration::from_secs(8))
+        .send()
+        .await
+        .map_err(|_| auth_unavailable())?;
+    if !response.status().is_success() {
+        if response.status().is_server_error() {
+            return Err(auth_unavailable());
+        }
+        LOGIN_RATE_LIMITER.record_failure(key).await;
+        return Err(invalid_credentials());
+    }
+    let grant = response
+        .json::<PasswordGrantResponse>()
+        .await
+        .map_err(|_| auth_unavailable())?;
+    let verified = verify_and_get_user(state, &grant.access_token)
+        .await
+        .map_err(|_| invalid_credentials())?;
+    if verified.id != user.id {
+        return Err(invalid_credentials());
+    }
+    let enrolled = sqlx::query_scalar::<_, bool>("SELECT public.edu_recovery_enroll($1,$2)")
+        .bind(id)
+        .bind(digest)
+        .fetch_one(&*state.services.raw_pool)
+        .await
+        .map_err(|_| auth_unavailable())?;
+    if !enrolled {
+        return Err(invalid_credentials());
+    }
+    LOGIN_RATE_LIMITER.clear(&key).await;
+    tracing::info!(user_id = %id, "Recovery code rotated");
+    Ok(())
+}
+
 /// Reauthenticate the canonical user for a password-only change. Profile approval
 /// is not involved, and the fresh verification token is never returned to the browser.
 pub async fn change_password_handler(
@@ -416,6 +479,12 @@ async fn verify_and_get_user(
         .supabase_service
         .extract_user_from_token(&claims)
         .map_err(map_token_validation_error)?;
+    crate::password_recovery::session_current(
+        state,
+        &user_id,
+        claims.get("iat").and_then(serde_json::Value::as_i64),
+    )
+    .await?;
     resolve_active_session(state, &user_id)
         .await
         .map(|session| session.user)

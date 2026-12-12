@@ -38,6 +38,10 @@ const USERS = new Map([
   ['e2e-inactive@example.test', 'b0000000-0000-0000-0000-0000000000a9'],
 ]);
 const PASSWORDS = new Map([...USERS.keys()].map((email) => [email, FIXTURE_PASSWORD]));
+const REFRESH_GENERATION = new Map();
+function refreshToken(id) {
+  return `e2e-refresh-${id}-${REFRESH_GENERATION.get(id) ?? 0}`;
+}
 // Begin with NO buckets. The first Manager/Student browser uploads must
 // provision private storage from pinned 400 NoSuchBucket, then work on retries.
 const BUCKETS = new Map();
@@ -111,7 +115,7 @@ function issueTokens(email, userId) {
     access_token: `${input}.${signature}`,
     token_type: 'bearer',
     expires_in: 900,
-    refresh_token: `e2e-refresh-${userId}`,
+    refresh_token: refreshToken(userId),
     user: { id: userId, email, aud: 'authenticated' },
   };
 }
@@ -164,7 +168,7 @@ const server = http.createServer((req, res) => {
     if (url.pathname === '/auth/v1/token' && url.searchParams.get('grant_type') === 'refresh_token') {
       const payload = parseBody(body);
       const entry = payload && [...USERS.entries()].find(([, userId]) =>
-        `e2e-refresh-${userId}` === payload.refresh_token,
+        refreshToken(userId) === payload.refresh_token,
       );
       if (entry) {
         json(res, 200, issueTokens(entry[0], entry[1]));
@@ -209,6 +213,7 @@ const server = http.createServer((req, res) => {
         return;
       }
       PASSWORDS.set(entry[0], payload.password);
+      REFRESH_GENERATION.set(userId, (REFRESH_GENERATION.get(userId) ?? 0) + 1);
       json(res, 200, { id: userId, email: entry[0] });
       return;
     }

@@ -4,6 +4,11 @@ route|/readyz|Public|-|public|none|read|health|none|web::main|-
 route|/api/auth/login|Public|-|public|session|write|auth_sensitive|security|handlers::login|-
 route|/api/auth/logout|Public|-|public|session|write|auth_sensitive|security|handlers::logout|-
 route|/api/auth/first-login|Public|-|public|first_login_capability|write|auth_sensitive|security|first_login::complete_first_login|-
+route|/api/auth/recovery|Public|-|public|recovery_proof|read|auth_sensitive|security|password_recovery::status|-
+route|/api/auth/recovery/send|Public|-|public|recovery_proof|write|auth_sensitive|security|password_recovery::start|-
+route|/api/auth/recovery/verify|Public|-|public|recovery_proof|write|auth_sensitive|security|password_recovery::verify|-
+route|/api/auth/recovery/complete|Public|-|public|recovery_proof|write|auth_sensitive|security|password_recovery::complete|-
+route|/api/auth/recovery/enroll|SessionOwner|-|session_school|session_user|write|auth_sensitive|security|password_recovery::enroll|-
 route|/api/auth/change-password|SessionOwner|-|session_school|session_user|write|auth_sensitive|security|handlers::auth::change_password_handler|-
 route|/api/manager/knowledge-submissions/upload|SchoolManagerOnly|SchoolManager|session_school|school_knowledge_upload|write|large_payload|required|handlers::knowledge_upload|-
 route|/api/admin/knowledge-assets/source|PlatformAdminOnly|PlatformAdmin|platform|knowledge_asset_source|read|large_payload|required|handlers::knowledge_source|-

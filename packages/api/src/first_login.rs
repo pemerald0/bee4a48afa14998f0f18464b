@@ -140,6 +140,8 @@ pub async fn first_login_status(Extension(state): Extension<AppState>, jar: Cook
 #[derive(Deserialize)]
 pub struct CompleteFirstLogin {
     new_password: String,
+    #[serde(default)]
+    save_recovery_code: bool,
 }
 
 pub(crate) fn password_is_allowed(password: &str) -> bool {
@@ -153,7 +155,8 @@ async fn complete(
     state: &AppState,
     setup_value: &str,
     new_password: &str,
-) -> Result<(), LoginError> {
+    save_recovery_code: bool,
+) -> Result<Option<String>, LoginError> {
     if !password_is_allowed(new_password) {
         return Err((
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -215,7 +218,23 @@ async fn complete(
     if !consumed {
         return Err(unauthorized());
     }
-    tx.commit().await.map_err(unavailable)
+    let recovery_code = if save_recovery_code {
+        let code = crate::password_recovery::new_backup_code();
+        let enrolled = sqlx::query_scalar::<_, bool>("SELECT public.edu_recovery_enroll($1,$2)")
+            .bind(user_id)
+            .bind(digest_secret(&code))
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        if !enrolled {
+            return Err(unauthorized());
+        }
+        Some(code)
+    } else {
+        None
+    };
+    tx.commit().await.map_err(unavailable)?;
+    Ok(recovery_code)
 }
 
 pub async fn complete_first_login(
@@ -226,17 +245,26 @@ pub async fn complete_first_login(
     let Some(cookie) = jar.get(SETUP_COOKIE) else {
         return no_store(unauthorized().into_response());
     };
-    match complete(&state, cookie.value(), &request.new_password).await {
-        Ok(()) => no_store(
-            (
-                StatusCode::NO_CONTENT,
-                jar.add(setup_removal_cookie())
-                    .add(access_removal_cookie())
-                    .add(refresh_removal_cookie()),
-                (),
-            )
-                .into_response(),
-        ),
+    match complete(
+        &state,
+        cookie.value(),
+        &request.new_password,
+        request.save_recovery_code,
+    )
+    .await
+    {
+        Ok(code) => {
+            let jar = jar
+                .add(setup_removal_cookie())
+                .add(access_removal_cookie())
+                .add(refresh_removal_cookie());
+            match code {
+                Some(code) => {
+                    no_store((jar, Json(serde_json::json!({"recovery_code":code}))).into_response())
+                }
+                None => no_store((jar, StatusCode::NO_CONTENT).into_response()),
+            }
+        }
         Err(error) => no_store(error.into_response()),
     }
 }

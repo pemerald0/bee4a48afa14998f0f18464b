@@ -318,7 +318,7 @@ test('knowledge storage unavailable state recovers and real PDF upload persists 
   await expect(submission).not.toContainText('Published');
 });
 
-test('manager can replace a lost credential and first login must set a password @smoke @workflow-truth @account', async ({ page }) => {
+test('manager can replace a lost credential and first login must set a password and can recover it @smoke @workflow-truth @account', async ({ page }) => {
   const email = 'e2e-first-login-student@example.test';
   await signIn(page, MANAGER_EMAIL);
   await openUserCreation(page);
@@ -371,11 +371,46 @@ test('manager can replace a lost credential and first login must set a password 
   const password = 'E2eFirstLogin!Permanent42';
   await page.locator('input[name="first-login-password"]').fill(password);
   await page.locator('input[name="first-login-password-confirmation"]').fill(password);
-  await saveFirstPassword(page);
+  await page.getByLabel('Create a one-time recovery code to save offline (optional)', { exact: true }).check();
+  await page.getByRole('button', { name: 'Save password', exact: true }).click();
+  const backup = (await page.locator('.et-auth-recovery-secret code').textContent())?.trim() ?? '';
+  expect(backup).toMatch(/^[a-f0-9]{64}$/);
+  await page.getByRole('button', { name: 'I saved the code. Continue to sign-in' }).click();
   await expect(page.locator('input[name="email"]')).toBeVisible();
   expect((await page.request.post('/api/auth/first-login', { data: { new_password: password } })).status()).toBe(401);
   expect((await page.request.post('/api/auth/login', { data: { email, password: setupSecret } })).status()).toBe(401);
   await signIn(page, email, password, false);
+  const oldAuth = (await page.context().cookies()).filter(c => ['access_token', 'refresh_token'].includes(c.name));
+  expect(oldAuth).toHaveLength(2);
+  await endSession(page);
+
+  const reset = 'E2eRecovered!Permanent42';
+  expect((await page.request.post('/api/auth/recovery/complete', {data: {new_password:reset}})).status()).toBe(401);
+  await page.getByRole('button', { name: /forgot password/i }).click();
+  await page.getByRole('button', { name: 'Use a saved recovery code' }).click();
+  await expect(page.getByRole('heading', { name: 'Set a new password' })).toHaveCount(0);
+  await page.getByLabel('Recovery code', { exact: true }).fill(backup);
+  await page.getByRole('button', { name: 'Verify code' }).click();
+  await expect(page.getByRole('heading', { name: 'Set a new password' })).toBeVisible();
+  expect((await page.request.post('/api/auth/whoami', {data:{}})).status()).toBe(401);
+  expect((await page.request.post('/api/auth/recovery/verify', {data:{method:'backup',code:backup}})).status()).toBe(401);
+  expect((await page.context().cookies()).find(c => c.name === '__Secure-edu_recovery')).toMatchObject({
+    path:'/api/auth/recovery', httpOnly:true, secure:true, sameSite:'Strict',
+  });
+  await page.reload();
+  await page.getByRole('button', { name: /forgot password/i }).click();
+  await expect(page.getByRole('heading', { name: 'Set a new password' })).toBeVisible();
+  await page.locator('input[name="recovery-password"]').fill(reset);
+  await page.locator('input[name="recovery-confirmation"]').fill(reset);
+  await page.getByRole('button', { name: 'Reset password' }).click();
+  await expect(page.getByRole('heading', { name: 'Password reset' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Back to sign-in' })).toBeVisible();
+  expect((await page.request.post('/api/auth/recovery/complete',{data:{new_password:reset}})).status()).toBe(401);
+  await page.context().addCookies(oldAuth);
+  expect((await page.request.post('/api/auth/whoami', {data:{}})).status()).toBe(401);
+  await endSession(page);
+  expect((await page.request.post('/api/auth/login',{data:{email,password}})).status()).toBe(401);
+  await signIn(page, email, reset, false);
 
   await endSession(page);
   await signIn(page, MANAGER_EMAIL);

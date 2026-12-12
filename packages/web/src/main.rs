@@ -126,6 +126,31 @@ async fn main() {
                 .post(api::first_login::complete_first_login),
         )
         .route(
+            "/api/auth/recovery",
+            axum::routing::get(api::password_recovery::status)
+                .layer(axum::extract::DefaultBodyLimit::max(2048)),
+        )
+        .route(
+            "/api/auth/recovery/send",
+            post(api::password_recovery::start)
+                .layer(axum::extract::DefaultBodyLimit::max(2048)),
+        )
+        .route(
+            "/api/auth/recovery/verify",
+            post(api::password_recovery::verify)
+                .layer(axum::extract::DefaultBodyLimit::max(2048)),
+        )
+        .route(
+            "/api/auth/recovery/complete",
+            post(api::password_recovery::complete)
+                .layer(axum::extract::DefaultBodyLimit::max(2048)),
+        )
+        .route(
+            "/api/auth/recovery/enroll",
+            post(api::password_recovery::enroll)
+                .layer(axum::extract::DefaultBodyLimit::max(2048)),
+        )
+        .route(
             "/api/auth/change-password",
             post(api::handlers::auth::change_password_handler),
         )

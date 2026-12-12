@@ -93,6 +93,23 @@ pub(crate) fn RecoveryForm(on_close: EventHandler<()>) -> Element {
         });
     });
 
+    // The heading stays mounted between steps. React to step transitions
+    // explicitly so replacing the focused control never drops keyboard focus.
+    #[cfg(target_arch = "wasm32")]
+    use_effect(move || {
+        use wasm_bindgen::JsCast;
+        if step() == Step::Choose {
+            return;
+        }
+        let heading = web_sys::window()
+            .and_then(|window| window.document())
+            .and_then(|document| document.get_element_by_id("et-password-recovery-step"))
+            .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok());
+        if let Some(heading) = heading {
+            let _ = heading.focus();
+        }
+    });
+
     let title = match step() {
         Step::Choose => copy(loc, "Recover your account", "بازیابی حساب"),
         Step::Sms => copy(loc, "Send a text message", "ارسال پیامک"),
@@ -110,14 +127,9 @@ pub(crate) fn RecoveryForm(on_close: EventHandler<()>) -> Element {
 
     rsx! {
         h2 {
-            key: "{title}",
+            id: "et-password-recovery-step",
             class: "et-auth-title",
             tabindex: "-1",
-            onmounted: move |element| async move {
-                if step() != Step::Choose {
-                    let _ = element.data().set_focus(true).await;
-                }
-            },
             "{title}"
         }
         if !ready() {

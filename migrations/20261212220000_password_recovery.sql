@@ -20,7 +20,8 @@ CREATE TABLE edutalent_internal.recovery_sms (
  browser_digest bytea PRIMARY KEY CHECK (octet_length(browser_digest)=32),
  user_id uuid NOT NULL UNIQUE REFERENCES public.users(id) ON DELETE CASCADE,
  phone text NOT NULL,
- verification_sid text,
+ code_digest bytea NOT NULL CHECK (octet_length(code_digest)=32),
+ sent boolean NOT NULL DEFAULT false,
  until_at timestamptz NOT NULL,
  attempts integer NOT NULL DEFAULT 0
 );
@@ -76,56 +77,51 @@ BEGIN
 END
 $$;
 
-CREATE FUNCTION public.edu_recovery_start_sms(candidate text, browser bytea)
+CREATE FUNCTION public.edu_recovery_start_sms(candidate text, browser bytea, code bytea)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE uid uuid := edutalent_internal.recovery_phone(candidate);
 BEGIN
- IF uid IS NULL THEN RETURN false; END IF;
+ IF uid IS NULL OR candidate !~ '^\+989[0-9]{9}$' THEN RETURN false; END IF;
  PERFORM 1 FROM public.users WHERE id=uid FOR UPDATE;
  IF edutalent_internal.recovery_phone(candidate) IS DISTINCT FROM uid THEN RETURN false; END IF;
- INSERT INTO edutalent_internal.recovery_sms AS s(browser_digest,user_id,phone,until_at)
- VALUES(browser,uid,candidate,clock_timestamp()+interval '5 minutes')
+ INSERT INTO edutalent_internal.recovery_sms AS s(browser_digest,user_id,phone,until_at,code_digest)
+ VALUES(browser,uid,candidate,clock_timestamp()+interval '5 minutes',code)
  ON CONFLICT (user_id) DO UPDATE SET browser_digest=excluded.browser_digest,
- phone=excluded.phone, until_at=excluded.until_at, verification_sid=NULL, attempts=0
+ phone=excluded.phone, until_at=excluded.until_at, code_digest=excluded.code_digest, sent=false, attempts=0
  WHERE s.until_at <= clock_timestamp()+interval '4 minutes';
  RETURN FOUND;
 END
 $$;
 
-CREATE FUNCTION public.edu_recovery_bind_sms(browser bytea, sid text)
+CREATE FUNCTION public.edu_recovery_bind_sms(browser bytea)
 RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $$
  WITH bound AS (
- UPDATE edutalent_internal.recovery_sms SET verification_sid=sid
- WHERE browser_digest=browser AND until_at>clock_timestamp() AND verification_sid IS NULL RETURNING 1
+ UPDATE edutalent_internal.recovery_sms SET sent=true
+ WHERE browser_digest=browser AND until_at>clock_timestamp() AND NOT sent RETURNING 1
  ) SELECT EXISTS (SELECT FROM bound);
 $$;
 
-CREATE FUNCTION public.edu_recovery_sms_attempt(browser bytea)
-RETURNS TABLE(phone text,sid text) LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $$
- UPDATE edutalent_internal.recovery_sms s SET attempts=s.attempts+1
- WHERE s.browser_digest=browser AND s.until_at>clock_timestamp() AND s.attempts<5
- AND s.verification_sid IS NOT NULL AND edutalent_internal.recovery_phone(s.phone)=s.user_id
- RETURNING s.phone,s.verification_sid;
-$$;
-
-CREATE FUNCTION public.edu_recovery_prove(proof bytea, sms_sid text, ticket bytea)
+CREATE FUNCTION public.edu_recovery_prove(proof bytea, sms_code bytea, ticket bytea)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
-DECLARE uid uuid; verified_phone text;
+DECLARE uid uuid; verified_phone text; expected bytea;
 BEGIN
- IF sms_sid IS NULL THEN
+ IF sms_code IS NULL THEN
    SELECT user_id INTO uid FROM edutalent_internal.password_recovery WHERE backup_digest=proof;
  ELSE
-   SELECT user_id INTO uid FROM edutalent_internal.recovery_sms WHERE browser_digest=proof AND verification_sid=sms_sid;
+   SELECT user_id INTO uid FROM edutalent_internal.recovery_sms WHERE browser_digest=proof;
  END IF;
  IF uid IS NULL THEN RETURN false; END IF;
  PERFORM 1 FROM public.users WHERE id=uid FOR UPDATE;
  IF NOT edutalent_internal.recovery_eligible(uid) THEN RETURN false; END IF;
- IF sms_sid IS NULL THEN
+ IF sms_code IS NULL THEN
    UPDATE edutalent_internal.password_recovery SET backup_digest=NULL WHERE user_id=uid AND backup_digest=proof;
  ELSE
-   DELETE FROM edutalent_internal.recovery_sms s
-   WHERE s.user_id=uid AND s.browser_digest=proof AND s.verification_sid=sms_sid AND s.until_at>clock_timestamp()
-     AND edutalent_internal.recovery_phone(s.phone)=uid RETURNING s.phone INTO verified_phone;
+   UPDATE edutalent_internal.recovery_sms s SET attempts=s.attempts+1
+   WHERE s.user_id=uid AND s.browser_digest=proof AND s.sent AND s.until_at>clock_timestamp()
+     AND s.attempts<5 AND edutalent_internal.recovery_phone(s.phone)=uid
+   RETURNING s.phone,s.code_digest INTO verified_phone,expected;
+   IF NOT FOUND OR expected IS DISTINCT FROM sms_code THEN RETURN false; END IF;
+   DELETE FROM edutalent_internal.recovery_sms WHERE browser_digest=proof;
  END IF;
  IF NOT FOUND THEN RETURN false; END IF;
  INSERT INTO edutalent_internal.password_recovery(user_id,ticket_digest,ticket_phone,ticket_until)

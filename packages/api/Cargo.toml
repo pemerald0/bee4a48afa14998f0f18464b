@@ -57,6 +57,7 @@ axum-extra = { version = "0.10", optional = true, features = ["cookie"] }
 async-trait = { workspace = true, optional = true }
 rand = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
+hmac = { version = "=0.12.1", optional = true }
 regex = { workspace = true, optional = true }
 ipnetwork = { workspace = true, optional = true }
 time = { version = "0.3", optional = true }
@@ -92,6 +93,7 @@ server = [
     "dep:async-trait",
     "dep:rand",
     "dep:sha2",
+    "dep:hmac",
     "dep:regex",
     "dep:ipnetwork",
     "dep:time",

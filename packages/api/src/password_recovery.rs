@@ -7,8 +7,11 @@ use axum::{
     Json,
 };
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
+use hmac::{Hmac, Mac};
 use once_cell::sync::Lazy;
+use rand::{rngs::OsRng, Rng};
 use serde::Deserialize;
+use sha2::Sha256;
 use std::time::Duration;
 use tokio::sync::Semaphore;
 use uuid::Uuid;
@@ -25,7 +28,7 @@ pub const PATH: &str = "/api/auth/recovery";
 const TICKET: &str = "__Secure-edu_recovery";
 const SMS: &str = "__Secure-edu_recovery_sms";
 static SEND_PERMITS: Semaphore = Semaphore::const_new(8);
-static VERIFY_HTTP: Lazy<Result<reqwest::Client, reqwest::Error>> = Lazy::new(|| {
+static SMS_HTTP: Lazy<Result<reqwest::Client, reqwest::Error>> = Lazy::new(|| {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(8))
@@ -69,51 +72,96 @@ async fn budget(state: &AppState, name: &str, hits: i32, secs: i32) -> Result<()
     }
 }
 
+const FARAZ_PATTERN_URL: &str = "https://api.iranpayamak.com/ws/v1/sms/pattern";
+
 struct SmsProvider {
-    sid: String,
-    key: String,
-    secret: String,
+    key: reqwest::header::HeaderValue,
+    line: String,
+    pattern: String,
+    mac_key: [u8; 32],
 }
 
 #[derive(Deserialize)]
-struct Verification {
-    sid: String,
+struct DeliveryResponse {
     status: String,
-    to: String,
+}
+
+fn mac_key(value: &str) -> Option<[u8; 32]> {
+    if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut bytes = [0; 32];
+    for (i, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&value[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(bytes)
+}
+
+fn sms_digest(key: &[u8; 32], browser: &[u8], code: &str) -> Vec<u8> {
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("fixed-length HMAC key");
+    mac.update(b"edutalent/password-recovery/sms/v1\0");
+    mac.update(browser);
+    mac.update(code.as_bytes());
+    mac.finalize().into_bytes().to_vec()
+}
+
+fn iran_mobile(phone: &str) -> Option<String> {
+    let number = phone.strip_prefix("+98")?;
+    (number.len() == 10 && number.starts_with('9') && number.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| format!("0{number}"))
 }
 
 impl SmsProvider {
     fn enabled() -> Option<Self> {
-        let sid = std::env::var("RECOVERY_TWILIO_VERIFY_SERVICE_SID").ok()?;
-        let key = std::env::var("RECOVERY_TWILIO_API_KEY_SID").ok()?;
-        let secret = std::env::var("RECOVERY_TWILIO_API_KEY_SECRET").ok()?;
-        (valid_sid(&sid, "VA") && valid_sid(&key, "SK") && !secret.trim().is_empty())
-            .then_some(Self { sid, key, secret })
+        let secret = std::env::var("RECOVERY_FARAZSMS_API_KEY").ok()?;
+        let line = std::env::var("RECOVERY_FARAZSMS_LINE_NUMBER").ok()?;
+        let pattern = std::env::var("RECOVERY_FARAZSMS_PATTERN_CODE").ok()?;
+        let mac_key = mac_key(&std::env::var("RECOVERY_SMS_HMAC_KEY_HEX").ok()?)?;
+        if secret.trim().is_empty()
+            || line.is_empty()
+            || line.len() > 20
+            || !line.bytes().all(|b| b.is_ascii_digit())
+            || pattern.is_empty()
+            || pattern.len() > 80
+            || !pattern
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return None;
+        }
+        let mut key = reqwest::header::HeaderValue::from_str(&secret).ok()?;
+        key.set_sensitive(true);
+        Some(Self {
+            key,
+            line,
+            pattern,
+            mac_key,
+        })
     }
 
-    async fn request(&self, action: &str, fields: &[(&str, &str)]) -> Option<Verification> {
-        let http = VERIFY_HTTP.as_ref().ok()?;
-        http.post(format!(
-            "https://verify.twilio.com/v2/Services/{}/{action}",
-            self.sid
-        ))
-        .basic_auth(&self.key, Some(&self.secret))
-        .form(fields)
-        .send()
-        .await
-        .ok()?
-        .error_for_status()
-        .ok()?
-        .json()
-        .await
-        .ok()
+    fn payload(&self, recipient: &str, code: &str) -> serde_json::Value {
+        serde_json::json!({
+            "code": self.pattern, "attributes": {"code": code}, "recipient": recipient,
+            "line_number": self.line, "number_format": "english"
+        })
     }
-}
 
-fn valid_sid(value: &str, prefix: &str) -> bool {
-    value.len() == 34
-        && value.starts_with(prefix)
-        && value.as_bytes()[2..].iter().all(u8::is_ascii_hexdigit)
+    async fn send(&self, recipient: &str, code: &str) -> Option<()> {
+        let http = SMS_HTTP.as_ref().ok()?;
+        let response = http
+            .post(FARAZ_PATTERN_URL)
+            .header("Api-Key", self.key.clone())
+            .header(reqwest::header::ACCEPT, "application/json")
+            .json(&self.payload(recipient, code))
+            .send()
+            .await
+            .ok()?;
+        if response.status() != StatusCode::CREATED {
+            return None;
+        }
+        let result: DeliveryResponse = response.json().await.ok()?;
+        (result.status == "success").then_some(())
+    }
 }
 
 #[derive(Deserialize)]
@@ -152,6 +200,9 @@ pub async fn start(
     let Some(phone) = normalize_phone_number(&input.phone) else {
         return no_store(StatusCode::UNPROCESSABLE_ENTITY);
     };
+    let Some(recipient) = iran_mobile(&phone) else {
+        return no_store(StatusCode::UNPROCESSABLE_ENTITY);
+    };
     let Some(provider) = SmsProvider::enabled() else {
         return no_store(StatusCode::SERVICE_UNAVAILABLE);
     };
@@ -167,28 +218,26 @@ pub async fn start(
     // for an unknown one. Both requests get exactly the same response and cookie.
     tokio::spawn(async move {
         let _permit = permit;
-        let reserved = sqlx::query_scalar::<_, bool>("SELECT public.edu_recovery_start_sms($1,$2)")
-            .bind(&phone)
-            .bind(&browser_digest)
-            .fetch_one(&*state.services.raw_pool)
-            .await;
+        let code = format!("{:06}", OsRng.gen_range(0..1_000_000u32));
+        let code_digest = sms_digest(&provider.mac_key, &browser_digest, &code);
+        let reserved =
+            sqlx::query_scalar::<_, bool>("SELECT public.edu_recovery_start_sms($1,$2,$3)")
+                .bind(&phone)
+                .bind(&browser_digest)
+                .bind(code_digest)
+                .fetch_one(&*state.services.raw_pool)
+                .await;
         if !matches!(reserved, Ok(true)) {
             return;
         }
-        let Some(sent) = provider
-            .request("Verifications", &[("To", &phone), ("Channel", "sms")])
-            .await
-        else {
+        if provider.send(&recipient, &code).await.is_none() {
             tracing::warn!("SMS recovery provider did not accept delivery");
             return;
-        };
-        if sent.status == "pending" && sent.to == phone && valid_sid(&sent.sid, "VE") {
-            let _ = sqlx::query_scalar::<_, bool>("SELECT public.edu_recovery_bind_sms($1,$2)")
-                .bind(browser_digest)
-                .bind(sent.sid)
-                .fetch_one(&*state.services.raw_pool)
-                .await;
         }
+        let _ = sqlx::query_scalar::<_, bool>("SELECT public.edu_recovery_bind_sms($1)")
+            .bind(browser_digest)
+            .fetch_one(&*state.services.raw_pool)
+            .await;
     });
     no_store((StatusCode::ACCEPTED, jar.add(cookie(SMS, browser, 5))))
 }
@@ -241,7 +290,7 @@ pub async fn verify(
     if let Err(status) = budget(&state, "code-check", 240, 300).await {
         return no_store(status);
     }
-    let (proof, sid) = match input.method {
+    let (proof, code_digest) = match input.method {
         ProofMethod::Backup => {
             let Some(code) = clean_backup(&input.code) else {
                 return no_store(StatusCode::UNAUTHORIZED);
@@ -254,37 +303,15 @@ pub async fn verify(
             else {
                 return no_store(StatusCode::UNAUTHORIZED);
             };
-            let digest = digest_secret(browser.value());
-            let (phone, sid) = match sqlx::query_as::<_, (String, String)>(
-                "SELECT phone,sid FROM public.edu_recovery_sms_attempt($1)",
-            )
-            .bind(&digest)
-            .fetch_optional(&*state.services.raw_pool)
-            .await
-            {
-                Ok(Some(row)) => row,
-                Ok(None) => return no_store(StatusCode::UNAUTHORIZED),
-                Err(_) => return no_store(StatusCode::SERVICE_UNAVAILABLE),
-            };
-            let Some(checked) = provider
-                .request(
-                    "VerificationCheck",
-                    &[("VerificationSid", &sid), ("Code", &code)],
-                )
-                .await
-            else {
-                return no_store(StatusCode::UNAUTHORIZED);
-            };
-            if checked.sid != sid || checked.to != phone || checked.status != "approved" {
-                return no_store(StatusCode::UNAUTHORIZED);
-            }
-            (digest, Some(sid))
+            let browser_digest = digest_secret(browser.value());
+            let code_digest = sms_digest(&provider.mac_key, &browser_digest, &code);
+            (browser_digest, Some(code_digest))
         }
     };
     let ticket = new_secret();
     match sqlx::query_scalar::<_, bool>("SELECT public.edu_recovery_prove($1,$2,$3)")
         .bind(proof)
-        .bind(sid)
+        .bind(code_digest)
         .bind(digest_secret(&ticket))
         .fetch_one(&*state.services.raw_pool)
         .await
@@ -407,6 +434,30 @@ pub(crate) async fn session_current(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn faraz_contract_and_keyed_codes_are_bound_to_one_browser() {
+        let digest = |id: &str, code: &str| sms_digest(&[17; 32], &digest_secret(id), code);
+        assert_ne!(digest("a", "000001"), digest("b", "000001"));
+        assert_ne!(digest("a", "000001"), digest("a", "000002"));
+        assert!(mac_key("weak").is_none());
+        assert_eq!(mac_key(&"aa".repeat(32)), Some([0xaa; 32]));
+        assert_eq!(iran_mobile("+989120000000").as_deref(), Some("09120000000"));
+        assert!(iran_mobile("+12025550110").is_none());
+        let provider = SmsProvider {
+            key: reqwest::header::HeaderValue::from_static("test"),
+            line: "5000000000".into(),
+            pattern: "example".into(),
+            mac_key: [17; 32],
+        };
+        assert_eq!(
+            provider.payload("09120000000", "000001"),
+            serde_json::json!({
+                "code":"example","attributes":{"code":"000001"},"recipient":"09120000000",
+                "line_number":"5000000000","number_format":"english"
+            })
+        );
+    }
+
     #[test]
     fn recovery_proofs_have_separate_formats_and_cookie_scope() {
         let key = new_backup_code();

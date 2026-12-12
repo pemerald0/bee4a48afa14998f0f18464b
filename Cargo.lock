@@ -101,6 +101,7 @@ dependencies = [
  "dioxus-logger",
  "dotenvy",
  "futures",
+ "hmac",
  "image",
  "ipnetwork 0.21.1",
  "jsonwebtoken",

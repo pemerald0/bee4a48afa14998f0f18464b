@@ -172,7 +172,7 @@ pub(crate) fn RecoveryForm(on_close: EventHandler<()>) -> Element {
                                 error.set(Some(copy(loc, "This reset expired. Verify your recovery method again.", "مهلت بازنشانی پایان یافت. روش بازیابی را دوباره تأیید کنید.")));
                             }
                             (_,Some(429)) => error.set(Some(copy(loc, "Too many requests. Wait a few minutes and try again.", "درخواست‌ها بیش از حد مجاز است. چند دقیقهٔ دیگر تلاش کنید."))),
-                            (Step::Sms,Some(422)) => error.set(Some(copy(loc, "Enter a valid phone number.", "شماره تلفن معتبر وارد کنید."))),
+                            (Step::Sms,Some(422)) => error.set(Some(copy(loc, "Enter a valid Iranian mobile number.", "شماره موبایل معتبر ایران را وارد کنید."))),
                             (Step::Code,Some(401)) => error.set(Some(copy(loc, "That code is invalid or expired.", "این کد نامعتبر است یا مهلت آن پایان یافته است."))),
                             _ => error.set(Some(copy(loc, "Recovery is temporarily unavailable. Try again shortly.", "بازیابی موقتاً در دسترس نیست. کمی بعد دوباره تلاش کنید."))),
                         }

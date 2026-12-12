@@ -440,6 +440,10 @@ pub async fn complete(
     if tx.commit().await.is_err() {
         return no_store(StatusCode::SERVICE_UNAVAILABLE);
     }
+    // JWT 'iat' has whole-second precision. Keep the inclusive cutoff for
+    // old tokens, but do not invite sign-in until the next issuance second.
+    // Wait after commit so no connection or lock is held during the pause.
+    tokio::time::sleep(Duration::from_secs(1)).await;
     tracing::info!(user_id = %user, "Password recovered");
     no_store((
         StatusCode::NO_CONTENT,

@@ -109,7 +109,17 @@ pub(crate) fn RecoveryForm(on_close: EventHandler<()>) -> Element {
     };
 
     rsx! {
-        h1 { class: "et-auth-title", tabindex: "-1", "{title}" }
+        h2 {
+            key: "{title}",
+            class: "et-auth-title",
+            tabindex: "-1",
+            onmounted: move |element| async move {
+                if step() != Step::Choose {
+                    let _ = element.data().set_focus(true).await;
+                }
+            },
+            "{title}"
+        }
         if !ready() {
             p { role: "status", class: "et-auth-subtitle", {copy(loc, "Loading recovery options…", "در حال بارگیری گزینه‌های بازیابی…")} }
         } else if step() == Step::Choose {
@@ -181,7 +191,7 @@ pub(crate) fn RecoveryForm(on_close: EventHandler<()>) -> Element {
                 if step() == Step::Sms {
                     label { r#for: "recovery-phone", {copy(loc, "Verified phone number", "شمارهٔ تلفن تأییدشده")} }
                     input { class: "et-ui-input", id: "recovery-phone", r#type: "tel", inputmode: "tel", autocomplete: "tel", dir: "ltr",
-                        required: true, maxlength: "32", disabled: busy(), autofocus: true, value: id(),
+                        required: true, maxlength: "32", disabled: busy(), value: id(),
                         oninput: move |e| { id.set(e.value()); error.set(None); } }
                 } else if step() == Step::Code {
                     if sms_method() {
@@ -191,7 +201,7 @@ pub(crate) fn RecoveryForm(on_close: EventHandler<()>) -> Element {
                         }
                     }
                     label { r#for: "recovery-code", {copy(loc, "Recovery code", "کد بازیابی")} }
-                    input { class: "et-ui-input", id: "recovery-code", dir: "ltr", required: true, autocapitalize: "none", spellcheck: false, autofocus: true,
+                    input { class: "et-ui-input", id: "recovery-code", dir: "ltr", required: true, autocapitalize: "none", spellcheck: false,
                         inputmode: if sms_method() {"numeric"} else {"text"},
                         autocomplete: if sms_method() {"one-time-code"} else {"off"},
                         maxlength: if sms_method() {"6"} else {"64"},
@@ -280,7 +290,7 @@ pub(crate) fn EnrollRecoveryCode() -> Element {
                         error.set(Some(copy(loc, "Could not create a code. Please try again later.", "ساخت کد ممکن نشد. بعداً دوباره تلاش کنید.")));
                     });
                 },
-                PasswordField { label: copy(loc, "Current password", "رمز عبور فعلی").to_owned(), name: "recovery-current-password".to_owned(),
+                PasswordField { label: copy(loc, "Password to generate a recovery code", "رمز عبور برای ساخت کد بازیابی").to_owned(), name: "recovery-current-password".to_owned(),
                     value: password(), autocomplete: "current-password".to_owned(), reveal_label: copy(loc,"Show password","نمایش رمز عبور").to_owned(),
                     hide_label: copy(loc,"Hide password","پنهان‌کردن رمز عبور").to_owned(),
                     required: true, disabled: pending(), on_change: move |v| password.set(v) }

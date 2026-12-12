@@ -4,7 +4,7 @@ use crate::components::password_recovery::RecoveryForm;
 use crate::domain::{AuthCredentials, AuthResult};
 use crate::i18n::{use_locale, LanguageSwitcher};
 use crate::infrastructure::auth_provider::AuthState;
-use crate::ui::{Button, ButtonSize, FeedbackTone, InlineAlert, PasswordField, TextField};
+use crate::ui::{Button, ButtonSize, Dialog, FeedbackTone, InlineAlert, PasswordField, TextField};
 use crate::Route;
 use dioxus::prelude::*;
 
@@ -99,8 +99,6 @@ pub fn LoginPage() -> Element {
                                 setup_required.set(false);
                             },
                         }
-                    } else if show_recovery() {
-                        RecoveryForm { on_close: move |_| show_recovery.set(false) }
                     } else {
                     h1 { class: "et-auth-title", "{t_welcome_back}" }
                     p { class: "et-auth-subtitle", "{t_login_subtitle}" }
@@ -263,6 +261,12 @@ pub fn LoginPage() -> Element {
                 }
             }
         }
-
+        Dialog {
+            open: show_recovery(),
+            title: t_forgot_password,
+            close_label: locale.t("common.close"),
+            on_close: move |_| show_recovery.set(false),
+            children: rsx! { RecoveryForm { on_close: move |_| show_recovery.set(false) } },
+        }
     }
 }

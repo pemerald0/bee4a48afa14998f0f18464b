@@ -45,12 +45,22 @@ test('login dialog traps keyboard focus, restores its trigger, and shared target
   await expect(closeButton).toHaveAttribute('aria-label', /Close|بستن/);
   await expectMinimumTarget(closeButton);
 
+  const useCode = dialog.getByRole('button', { name: 'Use a saved recovery code' });
+  const back = dialog.getByRole('button', { name: 'Back to sign-in' });
+  await expect(useCode).toBeVisible();
+
   await page.keyboard.press('Tab');
   await expect(closeButton).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(useCode).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(back).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(closeButton).toBeFocused();
   await page.keyboard.press('Shift+Tab');
-  await expect(closeButton).toBeFocused();
+  await expect(back).toBeFocused();
+  await useCode.press('Enter');
+  await expect(dialog.getByRole('heading', { name: 'Enter your saved recovery code' })).toBeFocused();
 
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);

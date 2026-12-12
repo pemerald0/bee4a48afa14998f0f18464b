@@ -1,7 +1,7 @@
 //! Recovery proofs never mint a login session. All lasting state and limits are
 //! shared in PostgreSQL; the browser gets only HttpOnly, purpose-scoped cookies.
 use axum::{
-    extract::Extension,
+    extract::{ConnectInfo, Extension},
     http::{header::CACHE_CONTROL, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
@@ -12,7 +12,10 @@ use once_cell::sync::Lazy;
 use rand::{rngs::OsRng, Rng};
 use serde::Deserialize;
 use sha2::Sha256;
-use std::time::Duration;
+use std::{
+    net::{IpAddr, SocketAddr},
+    time::Duration,
+};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
@@ -57,7 +60,49 @@ fn accept_origin(headers: &HeaderMap) -> bool {
         .is_none_or(|v| v == "same-origin")
 }
 
-async fn budget(state: &AppState, name: &str, hits: i32, secs: i32) -> Result<(), StatusCode> {
+fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted_proxy: bool) -> IpAddr {
+    let peer = match peer {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(peer, IpAddr::V4),
+        _ => peer,
+    };
+    // Only the private ingress may supply this header; Caddy overwrites it.
+    if trusted_proxy && matches!(peer, IpAddr::V4(v4) if v4.is_private()) {
+        if let Some(ip) = headers
+            .get("x-edutalent-client-ip")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse().ok())
+        {
+            return ip;
+        }
+    }
+    peer
+}
+
+fn network_bucket(operation: &str, ip: IpAddr) -> String {
+    let ip = match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or_else(
+            || IpAddr::V6((u128::from(v6) & (u128::MAX << 64)).into()),
+            IpAddr::V4,
+        ),
+        _ => ip,
+    };
+    format!("{operation}:{ip}")
+}
+
+async fn budget(
+    state: &AppState,
+    peer: SocketAddr,
+    headers: &HeaderMap,
+    name: &str,
+    hits: i32,
+    secs: i32,
+) -> Result<(), StatusCode> {
+    let ip = client_ip(
+        peer.ip(),
+        headers,
+        std::env::var("RECOVERY_TRUST_PRIVATE_INGRESS").as_deref() == Ok("true"),
+    );
+    let name = network_bucket(name, ip);
     let allowed: bool = sqlx::query_scalar("SELECT public.edu_recovery_budget($1,$2,$3)")
         .bind(name)
         .bind(hits)
@@ -102,6 +147,20 @@ fn sms_digest(key: &[u8; 32], browser: &[u8], code: &str) -> Vec<u8> {
     mac.update(b"edutalent/password-recovery/sms/v1\0");
     mac.update(browser);
     mac.update(code.as_bytes());
+    mac.finalize().into_bytes().to_vec()
+}
+
+fn sms_browser_secret(jar: &CookieJar) -> String {
+    jar.get(SMS)
+        .and_then(|c| clean_backup(c.value()))
+        .unwrap_or_else(new_backup_code)
+}
+
+fn sms_browser_digest(key: &[u8; 32], browser: &str, phone: &str) -> Vec<u8> {
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("fixed-length HMAC key");
+    mac.update(b"edutalent/password-recovery/browser/v1\0");
+    mac.update(&digest_secret(browser));
+    mac.update(phone.as_bytes());
     mac.finalize().into_bytes().to_vec()
 }
 
@@ -190,6 +249,7 @@ pub async fn status(Extension(state): Extension<AppState>, jar: CookieJar) -> Re
 
 pub async fn start(
     Extension(state): Extension<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     jar: CookieJar,
     headers: HeaderMap,
     Json(input): Json<Start>,
@@ -206,14 +266,14 @@ pub async fn start(
     let Some(provider) = SmsProvider::enabled() else {
         return no_store(StatusCode::SERVICE_UNAVAILABLE);
     };
-    if let Err(status) = budget(&state, "sms-send", 60, 600).await {
+    if let Err(status) = budget(&state, peer, &headers, "sms-send", 8, 600).await {
         return no_store(status);
     }
     let Ok(permit) = SEND_PERMITS.try_acquire() else {
         return no_store(StatusCode::TOO_MANY_REQUESTS);
     };
-    let browser = new_secret();
-    let browser_digest = digest_secret(&browser);
+    let browser = sms_browser_secret(&jar);
+    let browser_digest = sms_browser_digest(&provider.mac_key, &browser, &phone);
     // Do not wait on the provider for a known number while immediately returning
     // for an unknown one. Both requests get exactly the same response and cookie.
     tokio::spawn(async move {
@@ -224,7 +284,7 @@ pub async fn start(
             sqlx::query_scalar::<_, bool>("SELECT public.edu_recovery_start_sms($1,$2,$3)")
                 .bind(&phone)
                 .bind(&browser_digest)
-                .bind(code_digest)
+                .bind(&code_digest)
                 .fetch_one(&*state.services.raw_pool)
                 .await;
         if !matches!(reserved, Ok(true)) {
@@ -234,8 +294,9 @@ pub async fn start(
             tracing::warn!("SMS recovery provider did not accept delivery");
             return;
         }
-        let _ = sqlx::query_scalar::<_, bool>("SELECT public.edu_recovery_bind_sms($1)")
+        let _ = sqlx::query_scalar::<_, bool>("SELECT public.edu_recovery_bind_sms($1,$2)")
             .bind(browser_digest)
+            .bind(code_digest)
             .fetch_one(&*state.services.raw_pool)
             .await;
     });
@@ -246,6 +307,7 @@ pub async fn start(
 pub struct Proof {
     method: ProofMethod,
     code: String,
+    phone: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -280,15 +342,13 @@ fn clean_sms(value: &str) -> Option<String> {
 
 pub async fn verify(
     Extension(state): Extension<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     jar: CookieJar,
     headers: HeaderMap,
     Json(input): Json<Proof>,
 ) -> Response {
     if !accept_origin(&headers) {
         return no_store(StatusCode::FORBIDDEN);
-    }
-    if let Err(status) = budget(&state, "code-check", 240, 300).await {
-        return no_store(status);
     }
     let (proof, code_digest) = match input.method {
         ProofMethod::Backup => {
@@ -303,11 +363,17 @@ pub async fn verify(
             else {
                 return no_store(StatusCode::UNAUTHORIZED);
             };
-            let browser_digest = digest_secret(browser.value());
+            let Some(phone) = input.phone.as_deref().and_then(normalize_phone_number) else {
+                return no_store(StatusCode::UNAUTHORIZED);
+            };
+            let browser_digest = sms_browser_digest(&provider.mac_key, browser.value(), &phone);
             let code_digest = sms_digest(&provider.mac_key, &browser_digest, &code);
             (browser_digest, Some(code_digest))
         }
     };
+    if let Err(status) = budget(&state, peer, &headers, "code-check", 120, 300).await {
+        return no_store(status);
+    }
     let ticket = new_secret();
     match sqlx::query_scalar::<_, bool>("SELECT public.edu_recovery_prove($1,$2,$3)")
         .bind(proof)
@@ -455,6 +521,42 @@ mod tests {
                 "code":"example","attributes":{"code":"000001"},"recipient":"09120000000",
                 "line_number":"5000000000","number_format":"english"
             })
+        );
+    }
+
+    #[test]
+    fn client_budgets_ignore_untrusted_headers_and_group_ipv6_subnets() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-edutalent-client-ip", "198.51.100.33".parse().unwrap());
+        let proxy = "172.20.0.4".parse().unwrap();
+        let other = "203.0.113.5".parse().unwrap();
+        assert_eq!(client_ip(proxy, &headers, false), proxy);
+        assert_eq!(client_ip(other, &headers, true), other);
+        assert_eq!(
+            client_ip(proxy, &headers, true),
+            "198.51.100.33".parse::<IpAddr>().unwrap()
+        );
+        assert_ne!(
+            network_bucket("verify", proxy),
+            network_bucket("verify", other)
+        );
+        let v6 = |ip: &str| network_bucket("verify", ip.parse().unwrap());
+        assert_eq!(v6("2001:db8:31:4::1"), v6("2001:db8:31:4::2"));
+        assert_ne!(v6("2001:db8:31:4::1"), v6("2001:db8:31:5::1"));
+    }
+
+    #[test]
+    fn sms_resend_keeps_binding_but_different_numbers_do_not_share_it() {
+        let key = [17; 32];
+        let browser = sms_browser_secret(&CookieJar::new());
+        let jar = CookieJar::new().add(cookie(SMS, browser.clone(), 5));
+        assert_eq!(sms_browser_secret(&jar), browser);
+        let binding = sms_browser_digest(&key, &browser, "+989120000000");
+        assert_eq!(binding, sms_browser_digest(&key, &browser, "+989120000000"));
+        assert_ne!(binding, sms_browser_digest(&key, &browser, "+989120000001"));
+        assert_ne!(
+            binding,
+            sms_browser_digest(&key, &new_secret(), "+989120000000")
         );
     }
 

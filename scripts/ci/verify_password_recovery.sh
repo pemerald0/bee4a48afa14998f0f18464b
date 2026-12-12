@@ -7,7 +7,7 @@ CREATE ROLE edutalent_recovery_fixture NOLOGIN NOBYPASSRLS;
 GRANT USAGE ON SCHEMA public TO edutalent_recovery_fixture;
 GRANT EXECUTE ON FUNCTION public.edu_recovery_budget(text,integer,integer),
  public.edu_recovery_enroll(uuid,bytea), public.edu_recovery_start_sms(text,bytea,bytea),
- public.edu_recovery_bind_sms(bytea),
+ public.edu_recovery_bind_sms(bytea,bytea),
  public.edu_recovery_prove(bytea,bytea,bytea), public.edu_recovery_ticket(bytea),
  public.edu_recovery_consume(bytea), public.edu_recovery_session_current(uuid,bigint)
 TO edutalent_recovery_fixture;
@@ -69,7 +69,8 @@ BEGIN
  IF NOT public.edu_recovery_start_sms('+989120000010',sms,code) THEN RAISE EXCEPTION 'Verified phone rejected'; END IF;
  IF public.edu_recovery_start_sms('+989120000010',wrong,code) THEN RAISE EXCEPTION 'SMS cooldown failed'; END IF;
  IF public.edu_recovery_prove(sms,code,ticket) THEN RAISE EXCEPTION 'Undelivered code accepted'; END IF;
- IF NOT public.edu_recovery_bind_sms(sms) THEN RAISE EXCEPTION 'Failed to bind SMS receipt'; END IF;
+ IF public.edu_recovery_bind_sms(sms,wrong) THEN RAISE EXCEPTION 'Mismatched delivery receipt accepted'; END IF;
+ IF NOT public.edu_recovery_bind_sms(sms,code) THEN RAISE EXCEPTION 'Failed to bind SMS receipt'; END IF;
  FOR n IN 1..5 LOOP
    IF public.edu_recovery_prove(sms,wrong,ticket) THEN RAISE EXCEPTION 'Incorrect SMS code accepted'; END IF;
  END LOOP;
@@ -87,13 +88,14 @@ DECLARE
  code bytea:=decode(repeat('77',32),'hex');
 BEGIN
  IF NOT public.edu_recovery_start_sms('+989120000010',sms,code) THEN RAISE EXCEPTION 'Eligible resend rejected'; END IF;
- IF NOT public.edu_recovery_bind_sms(sms) THEN RAISE EXCEPTION 'Resend could not bind'; END IF;
+ IF NOT public.edu_recovery_bind_sms(sms,code) THEN RAISE EXCEPTION 'Resend could not bind'; END IF;
  IF public.edu_recovery_prove(wrong,code,ticket) THEN RAISE EXCEPTION 'Unbound SMS proof succeeded'; END IF;
  IF NOT public.edu_recovery_prove(sms,code,ticket) THEN RAISE EXCEPTION 'Valid SMS proof denied'; END IF;
  IF public.edu_recovery_prove(sms,code,wrong) THEN RAISE EXCEPTION 'SMS proof was accepted twice'; END IF;
  IF NOT public.edu_recovery_budget('fixture',2,300) THEN RAISE EXCEPTION 'First budget request rejected'; END IF;
  IF NOT public.edu_recovery_budget('fixture',2,300) THEN RAISE EXCEPTION 'Second budget request rejected'; END IF;
  IF public.edu_recovery_budget('fixture',2,300) THEN RAISE EXCEPTION 'Budget failed'; END IF;
+ IF NOT public.edu_recovery_budget('different-network',2,300) THEN RAISE EXCEPTION 'Separate client budget was blocked'; END IF;
 
 END
 $retry$;

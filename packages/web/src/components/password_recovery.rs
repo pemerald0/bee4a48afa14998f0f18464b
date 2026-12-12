@@ -138,7 +138,7 @@ pub(crate) fn RecoveryForm(on_close: EventHandler<()>) -> Element {
                     if busy() { return; }
                     let (endpoint, payload) = match step() {
                         Step::Sms => ("/api/auth/recovery/send", serde_json::json!({"phone":id()})),
-                        Step::Code => ("/api/auth/recovery/verify", serde_json::json!({"method": if sms_method() {"sms"} else {"backup"}, "code":code()})),
+                        Step::Code => ("/api/auth/recovery/verify", serde_json::json!({"method": if sms_method() {"sms"} else {"backup"}, "code":code(), "phone": if sms_method() {Some(id())} else {None}})),
                         Step::Password => {
                             let password = secret();
                             if !valid_password(&password) || confirmation() != password {

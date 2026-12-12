@@ -28,6 +28,7 @@ CREATE TABLE edutalent_internal.recovery_sms (
 CREATE TABLE edutalent_internal.recovery_budget (
  bucket text PRIMARY KEY, until_at timestamptz NOT NULL, hits integer NOT NULL
 );
+CREATE INDEX recovery_budget_expiry_idx ON edutalent_internal.recovery_budget (until_at);
 ALTER TABLE edutalent_internal.password_recovery ENABLE ROW LEVEL SECURITY;
 ALTER TABLE edutalent_internal.password_recovery FORCE ROW LEVEL SECURITY;
 ALTER TABLE edutalent_internal.recovery_sms ENABLE ROW LEVEL SECURITY;
@@ -54,14 +55,23 @@ RETURNS uuid LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
 $$;
 
 CREATE FUNCTION public.edu_recovery_budget(bucket_key text, max_hits integer, seconds integer)
-RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $$
- WITH counted AS (
-   INSERT INTO edutalent_internal.recovery_budget AS b VALUES (bucket_key, clock_timestamp()+make_interval(secs=>seconds), 1)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE count_hits integer;
+BEGIN
+ IF random()<0.02 THEN
+   DELETE FROM edutalent_internal.recovery_budget b WHERE b.bucket IN (
+     SELECT d.bucket FROM edutalent_internal.recovery_budget d
+     WHERE d.until_at<clock_timestamp()-interval '10 minutes'
+     ORDER BY d.until_at LIMIT 128 FOR UPDATE SKIP LOCKED
+   );
+ END IF;
+ INSERT INTO edutalent_internal.recovery_budget AS b VALUES (bucket_key, clock_timestamp()+make_interval(secs=>seconds), 1)
    ON CONFLICT (bucket) DO UPDATE SET
      hits=CASE WHEN b.until_at<=clock_timestamp() THEN 1 ELSE least(b.hits+1, 1000000) END,
      until_at=CASE WHEN b.until_at<=clock_timestamp() THEN excluded.until_at ELSE b.until_at END
-   RETURNING hits
- ) SELECT hits<=max_hits FROM counted;
+ RETURNING hits INTO count_hits;
+ RETURN count_hits<=max_hits;
+END
 $$;
 
 CREATE FUNCTION public.edu_recovery_enroll(uid uuid, backup bytea)
@@ -93,11 +103,11 @@ BEGIN
 END
 $$;
 
-CREATE FUNCTION public.edu_recovery_bind_sms(browser bytea)
+CREATE FUNCTION public.edu_recovery_bind_sms(browser bytea, code bytea)
 RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $$
  WITH bound AS (
  UPDATE edutalent_internal.recovery_sms SET sent=true
- WHERE browser_digest=browser AND until_at>clock_timestamp() AND NOT sent RETURNING 1
+ WHERE browser_digest=browser AND code_digest=code AND until_at>clock_timestamp() AND NOT sent RETURNING 1
  ) SELECT EXISTS (SELECT FROM bound);
 $$;
 

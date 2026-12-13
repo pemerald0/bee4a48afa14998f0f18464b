@@ -63,6 +63,8 @@ for (const locale of [fa, en]) {
     : '<meta name="robots" content="noindex">\n' + shared;
   const tokens = Object.fromEntries(Object.entries(locale).filter(([,v])=>typeof v==='string').map(([k,v])=>[k,escape(v)]));
   Object.assign(tokens, {steps, panels, faq, seo,
+    home: locale.base + (production ? '' : 'index.html'),
+    alternate: locale.alternate + (production ? '' : 'index.html'),
     appLink: app ? '<a class="sign-in" href="' + app + '/">' + escape(locale.signIn) + '</a>' : '',
     contactLink: contact ? '<a class="btn secondary" href="' + escape(contact) + '">' + escape(locale.contact) + '</a>' : ''
   });

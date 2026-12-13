@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { resolve, extname, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { chromium } from '../../tests/e2e/node_modules/playwright/index.mjs';
 
 const root = resolve('marketing/dist');
@@ -88,5 +89,12 @@ try {
   await animated.locator('[data-play]').click();
   await animated.clock.runFor(5000);
   assert.equal(await animated.locator('[data-step]').nth(1).getAttribute('aria-pressed'),'true');
-  console.log('No-script and timed play/pause passed');
+  const filePage = await browser.newPage();
+  await filePage.goto(pathToFileURL(resolve(root,'index.html')).href);
+  await filePage.locator('.lang').click();
+  assert.equal(await filePage.locator('html').getAttribute('lang'),'en');
+  await filePage.locator('.lang').click();
+  assert.equal(await filePage.locator('html').getAttribute('lang'),'fa');
+  assert.equal(await filePage.locator('[data-panel]:visible').count(),1);
+  console.log('No-script, timed play/pause and extracted-file navigation passed');
 } finally { await browser.close(); await new Promise(r=>server.close(r)); }

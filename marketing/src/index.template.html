@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="{{lang}}" dir="{{dir}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+<meta name="theme-color" content="#111a24">
+{{seo}}
+<link rel="alternate" hreflang="fa" href="../">
+<link rel="alternate" hreflang="en" href="../en/">
+<link rel="stylesheet" href="{{base}}assets/styles.css">
+<script src="{{base}}assets/demo.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">{{skip}}</a>
+<header class="wrap top" aria-label="{{navLabel}}">
+<a class="brand" href="{{home}}" aria-label="EduTalent"><svg aria-hidden="true" viewBox="0 0 40 40"><path fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" d="M5 11c6-1 11 1 15 5 4-4 9-6 15-5v17c-6-1-11 1-15 5-4-4-9-6-15-5zM20 16v17"/><path fill="currentColor" d="m27 6 1.5 2.5L31 10l-2.5 1.5-1.5 2.5-1.5-2.5L23 10l2.5-1.5z"/></svg><span dir="ltr">EduTalent</span></a>
+<nav><a href="#demo">{{navDemo}}</a><a href="#value">{{navValue}}</a></nav>
+<div class="top-actions"><a class="lang" href="{{alternate}}" lang="{{otherLang}}" hreflang="{{otherLang}}">{{switch}}</a>{{appLink}}</div>
+</header>
+<main id="main">
+<section class="hero wrap" aria-labelledby="headline">
+<div class="intro">
+<p class="eyebrow"><span class="beacon" aria-hidden="true"></span>{{heroKicker}}</p>
+<h1 id="headline">{{heroLine1}}<br><em>{{heroLine2}}</em></h1>
+<p class="hero-copy">{{heroCopy}}</p>
+<div class="actions"><a class="btn primary" href="#demo">{{heroDemo}} <span aria-hidden="true">↓</span></a><a href="#value" class="btn secondary">{{heroValue}}</a></div>
+<ul class="proof" aria-label="{{featuresLabel}}"><li>{{proof1}}</li><li>{{proof2}}</li><li>{{proof3}}</li></ul>
+</div>
+<aside class="stage" aria-label="{{visualLabel}}">
+<div class="stage-top"><span><span class="beacon" aria-hidden="true"></span> {{visualKicker}}</span><span class="chip">{{sample}}</span></div>
+<svg class="orbit" aria-hidden="true" viewBox="0 0 560 450" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="track"><stop stop-color="#b3a5ff"/><stop offset="1" stop-color="#92f5d2"/></linearGradient></defs><g fill="none"><ellipse cx="273" cy="210" rx="208" ry="126" transform="rotate(-25 273 210)" stroke="url(#track)" opacity=".51"/><ellipse cx="273" cy="210" rx="232" ry="149" transform="rotate(22 273 210)" stroke="#a2bccf" stroke-dasharray="3 8" opacity=".36"/><ellipse cx="273" cy="210" rx="156" ry="106" transform="rotate(-27 273 210)" stroke="#92f5d2" opacity=".23"/></g><circle cx="140" cy="307" r="4" fill="#b3a5ff"/><circle class="orbit-spark" cx="448" cy="129" r="5" fill="#92f5d2"/><circle cx="410" cy="325" r="3" fill="#f3c987"/></svg>
+<a class="node n1" href="#panel-0" data-preview-step="0"><b>{{node1}}</b><small>{{node1Text}}</small></a>
+<a class="node n2" href="#panel-1" data-preview-step="1"><b>{{node2}}</b><small>{{node2Text}}</small></a>
+<a class="node n3" href="#panel-3" data-preview-step="3"><b>{{node3}}</b><small>{{node3Text}}</small></a>
+<div class="center-mark" aria-hidden="true"><span>✦</span></div>
+<div class="stage-footer"><span>{{visualFooter}}</span><a href="#demo">{{navDemo}} <span aria-hidden="true">↘</span></a></div>
+</aside>
+</section>
+<section class="story" id="demo" aria-labelledby="demo-title"><div class="wrap">
+<p class="eyebrow"><span class="beacon" aria-hidden="true"></span>{{demoKicker}}</p>
+<div class="section-head"><h2 id="demo-title">{{demoTitle}}</h2><p>{{demoIntro}}</p></div>
+<div class="demo" data-demo>
+<div class="demo-toolbar"><span class="chip">{{sample}}</span><button type="button" class="play" hidden data-play data-text-start="{{play}}" data-text-stop="{{pause}}">{{play}}</button></div>
+<ol class="steps" hidden aria-label="{{stepLabel}}">
+{{steps}}
+</ol>
+<div class="demo-body">
+{{panels}}
+<noscript><p class="note">{{noJs}}</p></noscript>
+</div>
+<div class="sr-only" data-status role="status" aria-atomic="true"></div>
+<div class="demo-footer" hidden><span class="progress-label">{{progress}}</span><span data-progress data-format="{{stepCount}}"></span><div class="meter" aria-hidden="true"><span></span></div></div>
+</div>
+</div></section>
+<section class="wrap value" id="value" aria-labelledby="value-title">
+<p class="eyebrow"><span class="beacon" aria-hidden="true"></span>{{valueKicker}}</p>
+<div class="section-head"><h2 id="value-title">{{valueTitle}}</h2><p>{{valueIntro}}</p></div>
+<div class="bento">
+<article class="tile school"><span class="tile-index">01 / {{school}}</span><h3>{{schoolTitle}}</h3><p>{{schoolText}}</p><ul><li>{{school1}}</li><li>{{school2}}</li><li>{{school3}}</li></ul></article>
+<article class="tile family"><span class="tile-index">02 / {{family}}</span><h3>{{familyTitle}}</h3><p>{{familyText}}</p><ul><li>{{family1}}</li><li>{{family2}}</li><li>{{family3}}</li></ul></article>
+</div>
+</section>
+<section class="wrap faq" aria-labelledby="faq-title"><h2 id="faq-title">{{faqTitle}}</h2><div>{{faq}}</div></section>
+<section class="wrap"><div class="close"><div><p class="eyebrow">{{ctaKicker}}</p><h2>{{ctaTitle}}</h2><p>{{ctaCopy}}</p></div><div class="actions"><a class="btn primary" href="#demo">{{heroDemo}} <span aria-hidden="true">↑</span></a>{{contactLink}}</div></div></section>
+</main>
+<footer class="wrap foot"><span dir="ltr">EduTalent</span><p>{{footer}}</p><a href="{{alternate}}" lang="{{otherLang}}" hreflang="{{otherLang}}">{{switch}}</a></footer>
+</body>
+</html>

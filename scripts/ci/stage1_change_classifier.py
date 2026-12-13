@@ -200,6 +200,11 @@ def classify(files: Iterable[str]) -> dict:
             cargo_workspace_changed = True
             matched = True
 
+        # These standalone assets and build tests have their own browser
+        # workflow; marketing is not served by the protected Rust application.
+        if path.startswith("marketing/"):
+            _mark(categories, "web_assets")
+            matched = True
         if WEB_ASSET_RE.match(path):
             _mark(categories, "web_assets")
             matched = True

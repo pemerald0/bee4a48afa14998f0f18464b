@@ -146,6 +146,16 @@ class ClassifierTests(unittest.TestCase):
             needs_postgres=True,
         )
 
+    def test_standalone_marketing_does_not_require_rust_or_app_browser(self):
+        self.assert_categories(
+            ["marketing/build.mjs", "marketing/src/demo.js", "marketing/tests/browser.mjs"],
+            required=("web_assets",),
+            forbidden=("unknown", "web_logic", "auth_authorization"),
+            rust=False,
+            needs_postgres=False,
+            needs_browser=False,
+        )
+
     def test_password_recovery_verifier_is_owned_by_database_and_auth(self):
         self.assert_categories(
             ["scripts/ci/verify_password_recovery.sh"],

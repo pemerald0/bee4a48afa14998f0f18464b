@@ -1,0 +1,35 @@
+name: Marketing site proof
+on:
+  pull_request:
+    paths:
+      - 'marketing/**'
+      - '.github/workflows/marketing-site.yml'
+      - 'packages/web/assets/fonts/Vazirmatn-*.ttf'
+  push:
+    branches: [main]
+    paths:
+      - 'marketing/**'
+      - '.github/workflows/marketing-site.yml'
+      - 'packages/web/assets/fonts/Vazirmatn-*.ttf'
+permissions:
+  contents: read
+jobs:
+  preview:
+    name: Verify and package the standalone marketing site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix tests/e2e
+      - run: npx --prefix tests/e2e playwright install --with-deps chromium
+      - run: node --test marketing/tests/build.test.mjs
+      - run: node marketing/tests/browser.mjs
+      - uses: actions/upload-artifact@v6
+        with:
+          name: edutalent-marketing-preview
+          path: marketing/dist/
+          if-no-files-found: error

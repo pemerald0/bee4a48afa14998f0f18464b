@@ -370,6 +370,15 @@ fn SettingsPanel() -> Element {
                 }
                 ChangePasswordForm {}
             }
+            section { class: "et-account__card", "aria-labelledby": "account-recovery-heading",
+                div { class: "et-account__card-title",
+                    h3 { id: "account-recovery-heading", {crate::components::password_recovery::copy(locale.current(), "Account recovery", "بازیابی حساب")} }
+                    p { {crate::components::password_recovery::copy(locale.current(),
+                        "Keep a one-time backup code for recovery without email or a phone. Generating a new code replaces the old one.",
+                        "برای بازیابی بدون ایمیل یا تلفن، یک کد پشتیبان یک‌بارمصرف نگه دارید. ساخت کد جدید، کد قبلی را جایگزین می‌کند.")} }
+                }
+                crate::components::password_recovery::EnrollRecoveryCode {}
+            }
             section { class: "et-account__card", "aria-labelledby": "account-language-heading",
                 div { class: "et-account__card-title",
                     h3 { id: "account-language-heading", "{locale.t(\"account.language\")}" }

@@ -146,6 +146,25 @@ class ClassifierTests(unittest.TestCase):
             needs_postgres=True,
         )
 
+    def test_password_recovery_verifier_is_owned_by_database_and_auth(self):
+        self.assert_categories(
+            ["scripts/ci/verify_password_recovery.sh"],
+            required=("database", "auth_authorization"),
+            forbidden=("unknown",),
+            rust=True,
+            api=True,
+            needs_postgres=True,
+        )
+
+    def test_password_recovery_ui_requires_browser_and_auth_proof(self):
+        self.assert_categories(
+            ["packages/web/src/components/password_recovery.rs"],
+            required=("web_logic", "web_browser_behavior", "auth_authorization"),
+            forbidden=("unknown",),
+            rust=True,
+            needs_postgres=False,
+        )
+
     def test_ai_gateway_stays_db_backed_while_api_server_compile_is_coupled(self):
         self.assert_categories(
             ["packages/api/src/ai_gateway_runtime.rs"],

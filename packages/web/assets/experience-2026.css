@@ -2577,3 +2577,22 @@
 }
 .et-parent-chat__updates-empty { margin-block: 10px; padding: 18px 12px; color: var(--et-color-text-muted); text-align: center; }
 .et-parent-chat :is(.et-parent-chat__composer, .et-parent-chat__message)[hidden] { display: none; }
+
+.et-auth-recovery-secret {
+  display: grid;
+  gap: .75rem;
+  margin-block: 1rem;
+  padding: 1rem;
+  border: 1px solid currentColor;
+  border-radius: .75rem;
+}
+.et-auth-recovery-secret p { margin: 0; }
+.et-auth-recovery-secret code {
+  display: block;
+  user-select: all;
+  overflow-wrap: anywhere;
+  font-size: .92em;
+  letter-spacing: .04em;
+}
+.et-auth-recovery-option { display: flex; align-items: start; gap: .625rem; }
+.et-auth-recovery-option input { margin-block-start: .2em; }

@@ -28,6 +28,7 @@ https://{$APP_DOMAIN} {
 		max_size 64MB
 	}
 	reverse_proxy app:{$EDUTALENT_INTERNAL_PORT} {
+		header_up X-EduTalent-Client-IP {http.request.remote.host}
 		health_uri /healthz
 		health_interval 30s
 	}

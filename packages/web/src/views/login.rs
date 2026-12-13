@@ -1,5 +1,6 @@
 use crate::application::{AppAuthService, AuthHooks};
 use crate::components::first_login::{has_pending_setup, FirstLoginForm};
+use crate::components::password_recovery::RecoveryForm;
 use crate::domain::{AuthCredentials, AuthResult};
 use crate::i18n::{use_locale, LanguageSwitcher};
 use crate::infrastructure::auth_provider::AuthState;
@@ -20,7 +21,7 @@ pub fn LoginPage() -> Element {
     // SSR fields must not accept input before their controlled-value handlers
     // are mounted, or hydration can replace browser-entered credentials.
     let mut client_ready = use_signal(|| false);
-    let mut show_forgot_dialog = use_signal(|| false);
+    let mut show_recovery = use_signal(|| false);
     let mut setup_required = use_signal(|| false);
     let mut setup_complete = use_signal(|| false);
     let nav = use_navigator();
@@ -229,7 +230,11 @@ pub fn LoginPage() -> Element {
                                 class: "et-auth-help",
                                 r#type: "button",
                                 disabled: !client_ready() || is_loading(),
-                                onclick: move |_| show_forgot_dialog.set(true),
+                                onclick: move |_| {
+                                    password.set(String::new());
+                                    setup_complete.set(false);
+                                    show_recovery.set(true);
+                                },
                                 "{t_forgot_password}"
                             }
                         }
@@ -256,18 +261,12 @@ pub fn LoginPage() -> Element {
                 }
             }
         }
-
         Dialog {
-            open: show_forgot_dialog(),
-            title: locale.t("auth.recovery_unavailable_title"),
+            open: show_recovery(),
+            title: t_forgot_password,
             close_label: locale.t("common.close"),
-            on_close: move |_| show_forgot_dialog.set(false),
-            children: rsx! {
-                InlineAlert {
-                    message: locale.t("auth.recovery_unavailable_description"),
-                    tone: FeedbackTone::Info,
-                }
-            },
+            on_close: move |_| show_recovery.set(false),
+            children: rsx! { RecoveryForm { on_close: move |_| show_recovery.set(false) } },
         }
     }
 }

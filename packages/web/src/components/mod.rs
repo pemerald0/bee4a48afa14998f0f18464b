@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod dashboard_skeleton;
 pub mod first_login;
+pub(crate) mod password_recovery;
 pub mod skeleton;
 pub mod validation;
 pub use auth::*;

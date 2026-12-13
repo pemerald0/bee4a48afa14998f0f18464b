@@ -163,6 +163,8 @@ services:
     environment:
       <<: *edutalent-environment
       RUN_MIGRATIONS: "false"
+      # App port is private. Caddy overwrites the forwarded recovery client header.
+      RECOVERY_TRUST_PRIVATE_INGRESS: "true"
     command: ["server"]
     expose: ["${EDUTALENT_INTERNAL_PORT:-8080}"]
     depends_on:

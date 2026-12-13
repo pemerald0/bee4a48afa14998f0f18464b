@@ -75,6 +75,12 @@ test('shared login fields, reveal control, recovery dialog and WCAG scan are acc
   await expect(dialog).toHaveAttribute('aria-modal', 'true');
   expect(await dialog.getAttribute('aria-labelledby')).toMatch(/^et-dialog-title-/);
   await expect(dialog).toBeFocused();
+  await expect(dialog.getByRole('button', { name: 'Use a saved recovery code' })).toBeVisible();
+  const recoveryAccessibility = await new AxeBuilder({ page })
+    .include('.et-ui-dialog')
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .analyze();
+  expect(recoveryAccessibility.violations).toEqual([]);
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
 

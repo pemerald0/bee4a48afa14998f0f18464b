@@ -38,6 +38,8 @@ pub mod handlers;
 #[cfg(feature = "server")]
 pub mod middleware;
 #[cfg(feature = "server")]
+pub mod password_recovery;
+#[cfg(feature = "server")]
 pub mod readiness;
 #[cfg(feature = "server")]
 pub mod repositories;
